@@ -82,8 +82,58 @@ class DeniedIngestionClient:
     async def ingest_drafts(self, *args, **kwargs):
         raise PermissionDenied(self._plugin, "ingest")
 
+    async def replace_document(self, *args, **kwargs):
+        raise PermissionDenied(self._plugin, "ingest")
+
     async def find_existing(self, *args, **kwargs):
         raise PermissionDenied(self._plugin, "ingest")
+
+
+class GatedIngestionClient:
+    """Ingestion for a plugin granted `ingest`, with replacement fenced in.
+
+    Ingesting adds rows; `replace_document` can delete a document and move
+    other people's citations, so a plugin may only replace documents of a
+    type it registered itself — the Kindle pack replaces `kindle_book`
+    documents, never a Logos resource. The replacement must be of such a type
+    too, or a pack could launder a document out of another's ownership.
+    """
+
+    def __init__(self, inner, documents, registry, plugin_name: str) -> None:
+        self._inner = inner
+        self._documents = documents
+        self._registry = registry
+        self._plugin = plugin_name
+
+    async def ingest_paths(self, *args, **kwargs):
+        return await self._inner.ingest_paths(*args, **kwargs)
+
+    async def ingest_document(self, *args, **kwargs):
+        return await self._inner.ingest_document(*args, **kwargs)
+
+    async def ingest_drafts(self, *args, **kwargs):
+        return await self._inner.ingest_drafts(*args, **kwargs)
+
+    async def find_existing(self, *args, **kwargs):
+        return await self._inner.find_existing(*args, **kwargs)
+
+    async def replace_document(self, old_document_id, *args, **kwargs):
+        document_type = kwargs.get("document_type")
+        old = await self._documents.get(old_document_id)
+        if old is not None:
+            self._require_owned(old.document_type)
+        if document_type is not None:
+            self._require_owned(document_type)
+        return await self._inner.replace_document(old_document_id, *args, **kwargs)
+
+    def _require_owned(self, document_type: str) -> None:
+        owner = self._registry.list_document_types().get(document_type, {}).get("plugin")
+        if owner != self._plugin:
+            raise PermissionDenied(
+                self._plugin,
+                f"replace_document on a {document_type!r} document "
+                f"(owned by {owner or 'core'})",
+            )
 
 
 class DeniedEdgeClient:

@@ -19,6 +19,7 @@ from research_engine.plugins.permissions import (
     DeniedIngestionClient,
     DeniedLLMClient,
     GatedHttpClient,
+    GatedIngestionClient,
 )
 from research_engine_sdk import PluginContext
 
@@ -391,7 +392,12 @@ class PluginLoader:
                 else DeniedHttpClient(plugin_name)
             ),
             "ingestion": (
-                self._services["ingestion"]
+                GatedIngestionClient(
+                    self._services["ingestion"],
+                    self._services.get("documents"),
+                    self._registry,
+                    plugin_name,
+                )
                 if permissions.ingest and self._services.get("ingestion") is not None
                 else DeniedIngestionClient(plugin_name)
             ),
