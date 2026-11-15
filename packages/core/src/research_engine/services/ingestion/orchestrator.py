@@ -183,6 +183,9 @@ class IngestionOrchestrator:
                 "ingested_at": doc.ingested_at.isoformat() if doc.ingested_at else None,
                 "passage_count": len(passages),
                 "metadata": doc.metadata,
+                # A replacement that could not move every citation keeps the
+                # old document at the same source; say which one is current.
+                "superseded_by": str(doc.superseded_by) if doc.superseded_by else None,
             })
         return results
 

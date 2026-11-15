@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
@@ -47,6 +48,7 @@ from research_engine.domain.citations import CitationItemDraft, OccurrenceDraft
 from research_engine.domain.claims import AnchorDraft, AnchorRole, AnchorVerifyStatus
 from research_engine.domain.passages import PassageDraft
 from research_engine.domain.works import BlockSourceLinkDraft, WorkBlockDraft
+from research_engine.mcp.tools import get_document
 from research_engine.services.ingestion.dispatch import ModuleDispatcher
 from research_engine.services.ingestion.orchestrator import IngestionOrchestrator
 from research_engine.services.ingestion.replace import DocumentReplacer
@@ -397,6 +399,18 @@ async def test_form_from_swap_is_rejected_and_the_old_document_superseded(
     }
     assert new_passages & kw_hits
     assert old_passages and not old_passages & kw_hits
+    shown = await get_document.handler(
+        SimpleNamespace(
+            document_repo=PGDocumentRepo(engine), passage_repo=PGPassageRepo(engine)
+        ),
+        document_id=str(old_id),
+    )
+    assert shown["warnings"] == ["SOURCE_SUPERSEDED"]
+    existing = await _orchestrator(engine).find_existing(source=source)
+    assert {row["document_id"]: row["superseded_by"] for row in existing} == {
+        str(old_id): str(report.new_document_id),
+        str(report.new_document_id): None,
+    }
 
 
 async def test_collisions_coalesce_and_rewire_every_citer(

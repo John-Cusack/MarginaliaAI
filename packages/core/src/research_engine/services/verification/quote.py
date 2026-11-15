@@ -164,11 +164,6 @@ class QuoteVerification(BaseModel):
         """True only for a match a citation can rest on."""
         return self.tier in (Tier.EXACT, Tier.NORMALIZED)
 
-    @property
-    def uncertain_overlaps(self) -> list[Any]:
-        """Marks the resolved span touches; empty when none or unassessed."""
-        return list(self.transcription.overlaps) if self.transcription else []
-
 
 def _normalize(text: str) -> str:
     """`normalize`, via the Rust backend when selected (see `research_engine._rust`).
