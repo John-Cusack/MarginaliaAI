@@ -261,6 +261,8 @@ class WorkVerifier:
                                    "verified_span": verified,
                                }))
 
+        findings.extend(_transcription_findings(entry, result))
+
         region = await self._is_region(entry)
         if entry.intent.value in _NARROW_INTENTS and (
             region or entry.char_end - entry.char_start > MAX_QUOTE_CHARS
@@ -342,6 +344,49 @@ class WorkVerifier:
             and passage.char_end == entry.char_end
             for passage in covering
         )
+
+
+def _transcription_findings(entry: CitationEntry, result: Any) -> list[Finding]:
+    """Warnings forwarded from verification; they never fail an entry.
+
+    The tier stays what it was — the quote does match the stored text. What a
+    reviewer needs to know is that the stored text is, here, an unconfirmed
+    reading of the page, or that it has been superseded.
+    """
+    found: list[Finding] = []
+    transcription = getattr(result, "transcription", None)
+    if transcription is not None and transcription.overlaps:
+        found.append(
+            Finding(
+                rule_id="AUTH_QUOTE_TRANSCRIPTION_UNCERTAIN",
+                severity="warning",
+                citation_id=entry.id,
+                message="The cited span touches text the source's transcription "
+                "marks as not confirmed — check it against the page",
+                detail={
+                    "overlaps": [
+                        mark.model_dump(mode="json")
+                        for mark in transcription.overlaps
+                    ]
+                },
+            )
+        )
+    if "SOURCE_SUPERSEDED" in (getattr(result, "warnings", None) or []):
+        found.append(
+            Finding(
+                rule_id="AUTH_SOURCE_SUPERSEDED",
+                severity="warning",
+                citation_id=entry.id,
+                message="The cited document has been superseded by a "
+                "replacement; re-anchor the citation there",
+                detail={
+                    "superseded_by": str(result.location.superseded_by)
+                    if result.location and result.location.superseded_by
+                    else None
+                },
+            )
+        )
+    return found
 
 
 def _error(

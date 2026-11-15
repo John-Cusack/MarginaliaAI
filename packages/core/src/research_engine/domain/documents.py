@@ -25,6 +25,9 @@ class Document(BaseModel):
     created_date_end: datetime | None = None
     created_precision: str | None = None
     edition_id: UUID | None = None
+    #: Set when `replace_document` kept this document because some citation
+    #: could not be moved onto its replacement. Default retrieval skips it.
+    superseded_by: UUID | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 

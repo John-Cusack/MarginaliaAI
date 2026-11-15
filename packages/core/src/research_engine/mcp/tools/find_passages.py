@@ -29,7 +29,11 @@ TOOL_DESCRIPTION = (
     "complete structural unit and read_node would add nothing; any other value "
     "means it is a slice and read_node on `window.node_id` gives more. "
     "`window.breadcrumb` is the citation, and `window` is null only when the "
-    "document has no stored text."
+    "document has no stored text.\n\n"
+    "`transcription` (on the hit, and separately on `window`) reports the "
+    "document's OCR assessment over that interval: `assessed` false means "
+    "nobody vouched for the text, and each entry in `overlaps` is a marked "
+    "reading with its kind and reason. Superseded documents are never returned."
 )
 TOOL_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -215,6 +219,13 @@ async def handler(
                     # whether it can be cited at all. Null only when the
                     # service was built without the document tables.
                     "source": h.source.model_dump() if h.source else None,
+                    # The OCR assessment over the chunk's own interval. The
+                    # window carries its own, over the wider interval.
+                    "transcription": (
+                        h.transcription.model_dump(mode="json")
+                        if h.transcription
+                        else None
+                    ),
                 }
                 for h in result.hits
             ],

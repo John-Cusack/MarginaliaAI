@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import structlog
 
@@ -29,6 +29,9 @@ if TYPE_CHECKING:
     from research_engine.ports.reranker import RerankerPort
     from research_engine.services.search.hit_source import HitSourceReader
     from research_engine.services.search.windows import PassageWindowReader
+    from research_engine.services.verification.transcription import (
+        TranscriptionService,
+    )
 
 logger = structlog.get_logger()
 
@@ -42,6 +45,7 @@ class HybridSearchService:
         get_filter_extensions: Callable[[], dict[str, FilterExtension]] | None = None,
         windows: PassageWindowReader | None = None,
         hit_sources: HitSourceReader | None = None,
+        transcriptions: TranscriptionService | None = None,
     ) -> None:
         self._passages = passages
         self._embedding = embedding
@@ -55,6 +59,9 @@ class HybridSearchService:
         # Same story: the citation draft needs the document and text tables,
         # which unit fakes do not have. Always set in practice.
         self._hit_sources = hit_sources
+        # And again: transcription marks are reported on every returned
+        # interval, the chunk and its window, when the store is wired.
+        self._transcriptions = transcriptions
 
     async def find_passages(self, query: SearchQuery) -> SearchResult:
         # Stage 1: Build candidate set from filters
@@ -223,8 +230,17 @@ class HybridSearchService:
             else {}
         )
 
+        chunk_reports, window_reports = await self._transcription_reports(
+            [p for _, p in found], windows
+        )
+
         hits = []
         for (pid, score, breakdown), passage in found:
+            window = windows.get(pid)
+            if window is not None and pid in window_reports:
+                window = window.model_copy(
+                    update={"transcription": window_reports[pid]}
+                )
             hits.append(
                 PassageHit(
                     passage_id=pid,
@@ -242,8 +258,32 @@ class HybridSearchService:
                     char_start=passage.char_start,
                     char_end=passage.char_end,
                     node_id=passage.node_id,
-                    window=windows.get(pid),
+                    window=window,
                     source=sources.get(pid),
+                    transcription=chunk_reports.get(pid),
                 )
             )
         return hits
+
+    async def _transcription_reports(
+        self, passages: list[Passage], windows: dict[UUID, Any]
+    ) -> tuple[dict[UUID, Any], dict[UUID, Any]]:
+        """Reports for every chunk and every window on the page, in one batch."""
+        if self._transcriptions is None:
+            return {}, {}
+        requests: list[tuple[UUID, int, int]] = []
+        owners: list[tuple[str, UUID]] = []
+        for passage in passages:
+            if passage.char_start is not None and passage.char_end is not None:
+                requests.append((passage.document_id, passage.char_start, passage.char_end))
+                owners.append(("chunk", passage.id))
+            window = windows.get(passage.id)
+            if window is not None:
+                requests.append((passage.document_id, window.char_start, window.char_end))
+                owners.append(("window", passage.id))
+        reports = await self._transcriptions.reports(requests)
+        chunk: dict[UUID, Any] = {}
+        widened: dict[UUID, Any] = {}
+        for (kind, pid), report in zip(owners, reports, strict=True):
+            (chunk if kind == "chunk" else widened)[pid] = report
+        return chunk, widened

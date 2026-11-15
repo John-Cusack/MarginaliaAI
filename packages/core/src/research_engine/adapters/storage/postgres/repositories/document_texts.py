@@ -172,6 +172,12 @@ class PGDocumentTextRepo:
         Index-backed: `gin_trgm_ops` serves `LIKE '%...%'`, which is the whole
         reason that index exists. *needle* must already be normalized the same
         way the column was.
+
+        Superseded documents are never candidates: this is corpus-wide quote
+        discovery, and a quotation found only in the text a replacement
+        superseded should read as absent from the corpus as it now stands.
+        Checking one named document goes through `find_raw` and friends, which
+        do not filter.
         """
         if not needle:
             return []
@@ -179,8 +185,10 @@ class PGDocumentTextRepo:
             rows = (
                 await conn.execute(
                     sa.text(
-                        "SELECT document_id FROM core.document_texts "
-                        "WHERE normalized_text LIKE :pattern ESCAPE '\\' "
+                        "SELECT dt.document_id FROM core.document_texts dt "
+                        "JOIN core.documents d ON d.id = dt.document_id "
+                        "WHERE dt.normalized_text LIKE :pattern ESCAPE '\\' "
+                        "AND d.superseded_by IS NULL "
                         "LIMIT :limit"
                     ),
                     {"pattern": f"%{_like_escape(needle)}%", "limit": limit},

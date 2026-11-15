@@ -21,7 +21,12 @@ TOOL_DESCRIPTION = (
     "of it matches and the response shows where it diverges; 'not_found' — no "
     "document contains it; 'no_canonical_text' — the named document has no "
     "stored text, so nothing could be checked, which is NOT the same as the "
-    "quotation being absent. Never report a 'normalized' match as exact. Use it "
+    "quotation being absent. Never report a 'normalized' match as exact. "
+    "`transcription` reports the source's OCR assessment over the matched span: "
+    "`assessed` false means nobody vouched for the text; any `overlaps` are "
+    "marked readings (uncertain, gap, table cell...) — quote them only with a "
+    "caveat. `warnings` may carry SOURCE_SUPERSEDED: the document was replaced "
+    "and is checked here only because it was named. Use it "
     "before citing anything, and to locate a quotation you already have in "
     "notes. Pass document_id when you know the source — it is faster and "
     "enables near-miss diagnosis."
@@ -77,6 +82,15 @@ async def handler(
         "verified": result.verified,
         "detail": result.detail,
         "documents_checked": result.documents_checked,
+        # Whether the source's transcription was assessed, and every mark the
+        # resolved span touches. `verified` says the text matches; this says
+        # whether the text itself is a confirmed reading of the page.
+        "transcription": (
+            transcription.model_dump(mode="json")
+            if (transcription := getattr(result, "transcription", None)) is not None
+            else None
+        ),
+        "warnings": list(getattr(result, "warnings", None) or []),
     }
     if result.location is not None:
         location = result.location
@@ -92,6 +106,11 @@ async def handler(
             # answers "what do I cite". Both, because a caller wanting a
             # page number still needs the locator.
             "node": location.node.model_dump(mode="json") if location.node else None,
+            "superseded_by": (
+                str(superseded)
+                if (superseded := getattr(location, "superseded_by", None))
+                else None
+            ),
             # Surfaced because it explains an otherwise puzzling result: a quote
             # spanning two chunks matches no single passage, which is why this
             # searches document text rather than passage text.

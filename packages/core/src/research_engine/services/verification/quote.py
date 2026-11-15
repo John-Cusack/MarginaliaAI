@@ -34,6 +34,9 @@ import structlog
 from pydantic import BaseModel, Field
 
 from research_engine import _rust as _rust_backend
+from research_engine.domain.assessments import (
+    TranscriptionReport,  # noqa: TC001 - pydantic needs it at runtime
+)
 from research_engine.services.text.anchoring import Span
 from research_engine.services.text.normalize import (
     normalize,
@@ -116,6 +119,10 @@ class QuoteLocation(BaseModel):
     #: The narrowest structural unit enclosing the quotation — the verse or
     #: section to cite, as opposed to the chunk it was retrieved in.
     node: QuoteNode | None = None
+    #: The document that replaced this one, when it has been superseded. A
+    #: superseded document is still checkable by id, but corpus-wide checks
+    #: never land on it.
+    superseded_by: UUID | None = None
 
     @property
     def straddles_passages(self) -> bool:
@@ -143,11 +150,24 @@ class QuoteVerification(BaseModel):
     divergence: Divergence | None = None
     documents_checked: int = 0
     detail: str = ""
+    #: What the document's transcription assessment says about the resolved
+    #: span. Separate from `tier` on purpose: `verified` still means only that
+    #: the text matches, and a match against text marked uncertain is a match
+    #: against what the OCR read, not necessarily against the page. `None`
+    #: when there is no location, or the verifier has no assessment store.
+    transcription: TranscriptionReport | None = None
+    #: Rule ids a caller should pass on, e.g. `SOURCE_SUPERSEDED`.
+    warnings: list[str] = Field(default_factory=list)
 
     @property
     def verified(self) -> bool:
         """True only for a match a citation can rest on."""
         return self.tier in (Tier.EXACT, Tier.NORMALIZED)
+
+    @property
+    def uncertain_overlaps(self) -> list[Any]:
+        """Marks the resolved span touches; empty when none or unassessed."""
+        return list(self.transcription.overlaps) if self.transcription else []
 
 
 def _normalize(text: str) -> str:
@@ -198,6 +218,7 @@ class QuoteVerifier:
         *,
         near_threshold: float = DEFAULT_NEAR_THRESHOLD,
         max_candidates: int = MAX_CANDIDATES,
+        transcriptions: Any = None,
     ) -> None:
         self._texts = document_texts
         self._passages = passages
@@ -208,6 +229,10 @@ class QuoteVerifier:
         self._nodes = document_nodes
         self._near_threshold = near_threshold
         self._max_candidates = max_candidates
+        #: Optional for the same reason as `document_nodes`: without it the
+        #: `transcription` field stays None, which says "not looked up" rather
+        #: than claiming the text was assessed.
+        self._transcriptions = transcriptions
 
     async def verify(
         self,
@@ -381,11 +406,19 @@ class QuoteVerifier:
         covering = await self._passages.covering_span(document_id, span.start, span.end)
         document = await self._documents.get(document_id)
         node = await self._containing_node(document_id, span)
+        superseded_by = getattr(document, "superseded_by", None)
+        transcription = (
+            await self._transcriptions.report(document_id, span.start, span.end)
+            if self._transcriptions is not None
+            else None
+        )
         return QuoteVerification(
             tier=tier,
             quote=quote,
             documents_checked=checked,
             detail=detail,
+            transcription=transcription,
+            warnings=["SOURCE_SUPERSEDED"] if superseded_by is not None else [],
             location=QuoteLocation(
                 document_id=document_id,
                 document_title=getattr(document, "title", None),
@@ -395,6 +428,7 @@ class QuoteVerifier:
                 passage_ids=[p.id for p in covering],
                 locators=[p.locator for p in covering if p.locator],
                 node=node,
+                superseded_by=superseded_by,
             ),
         )
 
@@ -498,6 +532,8 @@ class QuoteVerifier:
                 Tier.NEAR, quote, holder, span, 1, detail=result.detail
             )
             result.location = resolved.location
+            result.transcription = resolved.transcription
+            result.warnings = resolved.warnings
         return result
 
     async def _longest_prefix(

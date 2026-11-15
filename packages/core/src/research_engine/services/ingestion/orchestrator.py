@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Sequence
     from pathlib import Path
 
+    from research_engine.domain.assessments import TranscriptionAssessmentDraft
     from research_engine.ports.embedding import EmbeddingPort
     from research_engine.ports.repositories import (
         DocumentRepo,
@@ -31,8 +32,12 @@ if TYPE_CHECKING:
         EditionRepo,
         IngestionRunRepo,
         PassageRepo,
+        Transaction,
     )
     from research_engine.services.ingestion.dispatch import ModuleDispatcher
+    from research_engine.services.verification.transcription import (
+        TranscriptionService,
+    )
 
 logger = structlog.get_logger()
 
@@ -53,8 +58,13 @@ class IngestionOrchestrator:
         document_nodes: object | None = None,
         editions: EditionRepo | None = None,
         forbidden_roots: Sequence[Path] = (),
+        transcriptions: TranscriptionService | None = None,
     ) -> None:
         self._document_texts = document_texts
+        #: Writes transcription assessments. Optional like the other stores:
+        #: without it `ingest_drafts` refuses an assessment rather than
+        #: dropping it.
+        self._transcriptions = transcriptions
         #: Optional like ``document_texts``: without it ingested edition keys
         #: never reach `bibliography.editions` and row citations cannot join
         #: them. The migration backfill covered the keys already stored.
@@ -187,6 +197,8 @@ class IngestionOrchestrator:
         language: str | None = None,
         full_text: str | None = None,
         node_drafts: list[DocumentNodeDraft] | None = None,
+        assessment: TranscriptionAssessmentDraft | None = None,
+        tx: Transaction | None = None,
     ) -> dict:
         """Ingest pre-chunked PassageDrafts directly, skipping parse/chunk stages.
 
@@ -205,7 +217,28 @@ class IngestionOrchestrator:
         passages cited the volume rather than the entry they sit in. Supplying
         it also attaches each passage to its deepest containing node, so the
         structure is usable by `locate_passage` rather than merely present.
+
+        *assessment* is the transcription assessment of *full_text*, written in
+        the same transaction as the document. When the text is already stored
+        (same content hash and source) nothing is re-ingested, but the
+        assessment still replaces the stored one: that is the quality-only
+        update, a better reading of unchanged text.
+
+        *tx* is an outer transaction to write in. Without it the document gets
+        a transaction of its own; with it nothing commits until the caller's
+        does, which is what lets `replace_document` ingest the replacement and
+        move citations onto it atomically.
         """
+        if assessment is not None and full_text is None:
+            raise ValueError(
+                "An assessment addresses canonical text by offset; pass full_text "
+                "with it."
+            )
+        if assessment is not None and self._transcriptions is None:
+            raise RuntimeError(
+                "This orchestrator was built without a transcription service, so "
+                "it cannot store an assessment."
+            )
 
         # Hash the *content*, not `source:title`. The old form meant a document
         # was identified by its metadata, so re-ingesting the same file under a
@@ -218,7 +251,11 @@ class IngestionOrchestrator:
             )).encode()
         ).digest()
 
-        existing = await self._docs.find_by_hash(content_hash, source)
+        existing = (
+            await self._docs.find_by_hash(content_hash, source, tx=tx)
+            if tx is not None
+            else await self._docs.find_by_hash(content_hash, source)
+        )
         if existing is not None:
             logger.info(
                 "ingest_drafts_skipped_dedup",
@@ -227,11 +264,16 @@ class IngestionOrchestrator:
                 title=title,
             )
             passages = await self._passages.get_by_document(existing.id)
-            return {
+            result: dict[str, Any] = {
                 "document_id": str(existing.id),
                 "passage_count": len(passages),
                 "skipped": "duplicate",
             }
+            if assessment is not None:
+                stored = await self._assess_existing(existing.id, assessment, tx)
+                result["assessment_id"] = str(stored.id)
+                result["assessment_updated"] = True
+            return result
 
         language = self._resolve_language(language)
         doc_draft = DocumentDraft(
@@ -245,60 +287,19 @@ class IngestionOrchestrator:
             metadata=metadata or {},
         )
 
-        async with transaction(self._engine) as tx:
-            edition = await self._record_edition(tx, metadata)
-            if edition is not None:
-                doc_draft = doc_draft.model_copy(update={"edition_id": edition.id})
-            doc = await self._docs.insert(tx, doc_draft)
-            if full_text is not None and self._document_texts is not None:
-                await self._document_texts.put(
-                    tx, doc.id, full_text, "plugin_direct", "1.0"
-                )
-            elif full_text is None:
-                logger.warning(
-                    "ingest_drafts_without_canonical_text",
-                    title=title,
-                    source=source,
-                    detail=(
-                        "Passage offsets will address text that is not stored. "
-                        "Pass full_text= to make them verifiable and re-anchorable."
-                    ),
-                )
-            # Before the passages: `attach_nodes` needs the nodes' ids, which
-            # only exist once they are written.
-            if node_drafts and self._document_nodes is not None:
-                stored_nodes = await self._document_nodes.insert_many(
-                    tx, doc.id, node_drafts
-                )
-                passage_drafts = attach_nodes(passage_drafts, stored_nodes)
-
-            saved_passages = await self._passages.insert_many(
-                tx, doc.id, passage_drafts
+        if tx is not None:
+            doc, saved_passages, stored_assessment = await self._write_drafts(
+                tx, doc_draft, passage_drafts,
+                full_text=full_text, node_drafts=node_drafts,
+                assessment=assessment, language=language,
             )
-
-            passage_ids = [p.id for p in saved_passages]
-            texts = [p.text for p in saved_passages]
-
-            for i in range(0, len(texts), self._embedding_batch_size):
-                batch_texts = texts[i : i + self._embedding_batch_size]
-                batch_ids = passage_ids[i : i + self._embedding_batch_size]
-                embeddings = await self._embedding.embed_batch(batch_texts)
-                await self._passages.store_embeddings(
-                    tx, batch_ids, embeddings,
-                    self._embedding.model_name, self._embedding.model_version,
-                    self._embedding.dim,
+        else:
+            async with transaction(self._engine) as own:
+                doc, saved_passages, stored_assessment = await self._write_drafts(
+                    own, doc_draft, passage_drafts,
+                    full_text=full_text, node_drafts=node_drafts,
+                    assessment=assessment, language=language,
                 )
-                del embeddings
-
-            # Free GPU memory after embedding to avoid OOM on successive calls
-            try:
-                import torch
-                if torch.cuda.is_available():
-                    torch.cuda.empty_cache()
-            except ImportError:
-                pass
-
-            await self._passages.index_fts(tx, passage_ids, texts, pg_config(language))
 
         logger.info(
             "ingest_drafts_ok",
@@ -306,11 +307,110 @@ class IngestionOrchestrator:
             passages=len(saved_passages),
             title=title,
         )
-        return {
+        result = {
             "document_id": str(doc.id),
             "passage_count": len(saved_passages),
             "node_count": len(node_drafts or []),
         }
+        if stored_assessment is not None:
+            result["assessment_id"] = str(stored_assessment.id)
+        return result
+
+    async def _assess_existing(
+        self,
+        document_id: Any,
+        assessment: TranscriptionAssessmentDraft,
+        tx: Transaction | None,
+    ) -> Any:
+        """The quality-only update: a new assessment for stored, unchanged text."""
+        assert self._transcriptions is not None  # checked by the caller
+        if tx is None:
+            return await self._transcriptions.update(document_id, assessment)
+        text = (
+            await self._document_texts.get_text(document_id)
+            if self._document_texts is not None
+            else None
+        )
+        if text is None:
+            raise ValueError(
+                f"Document {document_id} has no canonical text stored, so there "
+                "is nothing for an assessment to address."
+            )
+        return await self._transcriptions.write(tx, document_id, text, assessment)
+
+    async def _write_drafts(
+        self,
+        tx: Transaction,
+        doc_draft: DocumentDraft,
+        passage_drafts: list,
+        *,
+        full_text: str | None,
+        node_drafts: list[DocumentNodeDraft] | None,
+        assessment: TranscriptionAssessmentDraft | None,
+        language: str | None,
+    ) -> tuple[Any, list[Any], Any | None]:
+        """Write one plugin document inside *tx*; the caller owns the commit."""
+        edition = await self._record_edition(tx, doc_draft.metadata)
+        if edition is not None:
+            doc_draft = doc_draft.model_copy(update={"edition_id": edition.id})
+        doc = await self._docs.insert(tx, doc_draft)
+        if full_text is not None and self._document_texts is not None:
+            await self._document_texts.put(
+                tx, doc.id, full_text, "plugin_direct", "1.0"
+            )
+        elif full_text is None:
+            logger.warning(
+                "ingest_drafts_without_canonical_text",
+                title=doc_draft.title,
+                source=doc_draft.source,
+                detail=(
+                    "Passage offsets will address text that is not stored. "
+                    "Pass full_text= to make them verifiable and re-anchorable."
+                ),
+            )
+        # Before the passages: `attach_nodes` needs the nodes' ids, which
+        # only exist once they are written.
+        if node_drafts and self._document_nodes is not None:
+            stored_nodes = await self._document_nodes.insert_many(
+                tx, doc.id, node_drafts
+            )
+            passage_drafts = attach_nodes(passage_drafts, stored_nodes)
+
+        saved_passages = await self._passages.insert_many(
+            tx, doc.id, passage_drafts
+        )
+
+        passage_ids = [p.id for p in saved_passages]
+        texts = [p.text for p in saved_passages]
+
+        for i in range(0, len(texts), self._embedding_batch_size):
+            batch_texts = texts[i : i + self._embedding_batch_size]
+            batch_ids = passage_ids[i : i + self._embedding_batch_size]
+            embeddings = await self._embedding.embed_batch(batch_texts)
+            await self._passages.store_embeddings(
+                tx, batch_ids, embeddings,
+                self._embedding.model_name, self._embedding.model_version,
+                self._embedding.dim,
+            )
+            del embeddings
+
+        # Free GPU memory after embedding to avoid OOM on successive calls
+        try:
+            import torch
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+        except ImportError:
+            pass
+
+        await self._passages.index_fts(tx, passage_ids, texts, pg_config(language))
+
+        stored_assessment = None
+        if assessment is not None:
+            assert self._transcriptions is not None and full_text is not None
+            stored_assessment = await self._transcriptions.write(
+                tx, doc.id, full_text, assessment
+            )
+        return doc, saved_passages, stored_assessment
 
     async def _store_file_document(
         self,
