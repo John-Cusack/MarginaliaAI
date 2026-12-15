@@ -74,6 +74,15 @@ class DocumentNode(BaseModel):
     created_at: datetime
 
 
+class TitledNode(BaseModel):
+    """A node with the work it belongs to, as a heading search returns it."""
+
+    node: DocumentNode
+    work: str | None
+    source: str
+    ingested_at: datetime
+
+
 def build_node_tree(
     sections: list[dict[str, Any]],
     *,

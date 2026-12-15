@@ -30,6 +30,25 @@ from research_engine.mcp.dispatch import register_core_tools
 logger = structlog.get_logger()
 
 
+#: Sent to every client when it connects. The tools describe themselves; this
+#: says how they are meant to be used together, which no one tool can.
+SERVER_INSTRUCTIONS = """\
+MarginaliaAI is a library stored on its owner's own machine. Answer from what \
+is stored in it.
+
+- To answer a question, search the library: find_passages for a subject, \
+lookup_entry for a word in the lexicons and dictionaries, read_node to read \
+around a hit. Check a quotation with verify_quote before relying on it.
+- Go to an outside source (Logos, Kindle, a journal index) for two things only: \
+to see whether it has a title, and to ingest a work into the library. Do not \
+read an outside source to answer a question.
+- If a work the question needs is not stored, say which one, answer from what \
+is stored, and offer to ingest it. Ingest only when asked.
+- Say which stored works an answer rests on, so a gap in the library is not \
+mistaken for a gap in the evidence.
+"""
+
+
 # ---------------------------------------------------------------------------
 # Server construction
 # ---------------------------------------------------------------------------
@@ -47,7 +66,7 @@ def build_mcp_server(container: Any) -> Server:
     Server
         The configured MCP server, ready to be run with a transport.
     """
-    server = Server("research-engine")
+    server = Server("research-engine", instructions=SERVER_INSTRUCTIONS)
 
     # Register all core + plugin tools (plugin tools are wired alongside core).
     register_core_tools(server, container)

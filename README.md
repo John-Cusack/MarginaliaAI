@@ -204,10 +204,16 @@ research-engine plugin doctor
 Restart the MCP server after enabling or upgrading plugins. Enabled plugin
 tools then appear in the MCP tool catalogue with their manifest descriptions.
 Agents should use those descriptions rather than guess parameters. Common
-entry points include `logos.search`, `logos.get_entry`,
-`logos.ingest_book`, `academic-journal.discover_papers`,
-`academic-journal.search_papers`, `yourcloudlibrary.search_catalog`, and
+entry points include `logos.library`, `logos.ingest_book`,
+`academic-journal.discover_papers`, `academic-journal.search_papers`,
+`yourcloudlibrary.search_catalog`, and
 `yourcloudlibrary.acquire_and_ingest`.
+
+Questions are answered from what is stored on this machine. An outside source is
+asked only which titles it has, and for the text of a work you ingest. Plugin
+tools that answer by reading a source instead, such as `logos.get_entry`, are
+left out of the catalogue. Set `RE_LIVE_LOOKUPS=true` and restart the server to
+include them.
 
 Upgrades require approval of the new version and manifest hash:
 

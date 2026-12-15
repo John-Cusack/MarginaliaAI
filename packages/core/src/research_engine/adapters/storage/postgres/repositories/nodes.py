@@ -7,8 +7,9 @@ from uuid import uuid4
 
 import sqlalchemy as sa
 
-from research_engine.adapters.storage.postgres.schema import document_nodes
-from research_engine.domain.nodes import DocumentNode
+from research_engine.adapters.storage.postgres.repositories.documents import names_work
+from research_engine.adapters.storage.postgres.schema import document_nodes, documents
+from research_engine.domain.nodes import DocumentNode, TitledNode
 
 if TYPE_CHECKING:
     from uuid import UUID
@@ -17,6 +18,11 @@ if TYPE_CHECKING:
 
     from research_engine.domain.nodes import DocumentNodeDraft
     from research_engine.ports.repositories import Transaction
+
+#: What may stand between two letters of one printed word once a heading is
+#: decomposed: Latin and Greek accents, Hebrew points, Arabic and Syriac
+#: vowels, and the hyphens some lexicons print inside compounds.
+_WITHIN_WORD = r"[\u0300-\u036f\u0591-\u05c7\u064b-\u0670\u0730-\u074a\u00ad\u2010\u2011-]*"
 
 
 def _to_domain(row: Any) -> DocumentNode:
@@ -210,6 +216,57 @@ class PGDocumentNodeRepo:
         async with self._engine.connect() as conn:
             row = (await conn.execute(stmt)).first()
         return _to_domain(row) if row is not None else None
+
+    async def find_by_heading_letters(
+        self, letters: str, *, work: str | None = None, limit: int = 2_000
+    ) -> list[TitledNode]:
+        """Nodes whose heading has *letters* in order, marks and all between.
+
+        A superset, for the caller to narrow. Decomposing a heading puts each
+        accent after its letter, so allowing anything between the letters
+        ignores the marks without listing them. It also admits headings that
+        merely contain the letters somewhere, which is why this is not the
+        answer. Those come last, so the limit falls on them: first the headings
+        where the letters run together, and among those the shortest, which are
+        headwords rather than sentences.
+
+        *letters* are already folded: lower case, no marks, sigma in one form,
+        and nothing that means something in a pattern.
+        """
+        # Either sigma, since folding the column too would cost another pass.
+        pattern = "%" + "%".join("_" if ch == "σ" else ch for ch in letters) + "%"
+        unbroken = _WITHIN_WORD.join("[σς]" if ch == "σ" else ch for ch in letters)
+        heading = sa.literal_column("lower(normalize(core.document_nodes.title, NFD))")
+        stmt = (
+            sa.select(
+                document_nodes,
+                documents.c.title.label("work_title"),
+                documents.c.source.label("work_source"),
+                documents.c.ingested_at,
+            )
+            .join(documents, documents.c.id == document_nodes.c.document_id)
+            # The root is titled with the book, which is not an entry in it.
+            .where(document_nodes.c.depth > 0, heading.like(pattern))
+            .order_by(
+                heading.regexp_match(unbroken).desc(),
+                sa.func.char_length(document_nodes.c.title),
+                document_nodes.c.document_id,
+                document_nodes.c.path,
+            )
+            .limit(limit)
+        )
+        if work is not None:
+            stmt = stmt.where(names_work(work))
+        async with self._engine.connect() as conn:
+            return [
+                TitledNode(
+                    node=_to_domain(row),
+                    work=row.work_title,
+                    source=row.work_source,
+                    ingested_at=row.ingested_at,
+                )
+                for row in await conn.execute(stmt)
+            ]
 
     async def delete_for_document(self, tx: Transaction, document_id: UUID) -> int:
         """Drop a document's whole tree. Re-parsing replaces it wholesale."""

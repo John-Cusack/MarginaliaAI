@@ -176,6 +176,12 @@ class Settings(BaseSettings):
     #: Comma-separated tool names the MCP server may expose. With a profile set
     #: it can only narrow that profile, never widen it. Unset means no list.
     mcp_tools: str | None = None
+    #: Offer plugin tools that answer by reading a remote service (a Logos
+    #: lexicon entry, a Bible passage) instead of the local library. Off by
+    #: default: questions are answered from what is stored here, and a source
+    #: is asked only what titles it has and for the text of a work being
+    #: ingested. A plugin marks such a tool with ``_tool_live_lookup``.
+    live_lookups: bool = False
 
     # Logging
     log_level: str = "INFO"
