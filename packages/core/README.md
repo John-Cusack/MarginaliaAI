@@ -25,11 +25,30 @@ or third-party plugins.
 
 ## Install
 
+Python 3.11 or newer. The recommended install runs search on your own
+computer and reads the common document formats:
+
 ```bash
-python -m pip install marginalia-ai
-# Everything, including local inference and document AI:
+uv tool install "marginalia-ai[local-inference,documents]"
+# or: pipx install "marginalia-ai[local-inference,documents]"
+# or, into an environment you manage:
+python -m pip install "marginalia-ai[local-inference,documents]"
+# Everything, including document AI and the GPU embed server:
 python -m pip install "marginalia-ai[full]"
 ```
+
+Then write the settings file and connect a client:
+
+```bash
+research-engine config init             # writes ~/.research-engine/.env
+research-engine mcp-config --write      # Claude Desktop; then quit and reopen it
+research-engine mcp-config --client claude-code
+```
+
+The base distribution alone starts, serves the read and verification tools,
+and answers keyword searches; a tool that needs more names the extra to
+install. `local-inference` brings PyTorch, and the two models (about 4.6 GB)
+download the first time a search or ingest needs them.
 
 Wheels are prebuilt for Linux (x86_64 and aarch64, glibc 2.17+), macOS (Apple
 silicon and Intel) and Windows x64, and include a Rust extension that speeds
@@ -151,17 +170,30 @@ ownership so a dump taken as one role restores as another.
 
 ## Run over MCP
 
+`research-engine mcp-config` prints the client entry for this installation;
+`--write` adds it to Claude Desktop's `claude_desktop_config.json` (macOS:
+`~/Library/Application Support/Claude/`, Windows: `%APPDATA%\Claude\`, Linux:
+`~/.config/Claude/`), keeping the previous file as `.bak`. The entry names
+the console script by absolute path, because a client launched from the Dock
+or the Start menu has no shell `PATH`, and pins the settings file that was
+resolved when the command ran:
+
 ```json
 {
   "mcpServers": {
     "research-engine": {
-      "type": "stdio",
-      "command": "research-engine",
-      "args": ["serve"]
+      "command": "/Users/you/.local/share/uv/tools/marginalia-ai/bin/research-engine",
+      "args": ["serve"],
+      "env": {"RE_ENV_FILE": "/Users/you/.research-engine/.env"}
     }
   }
 }
 ```
+
+For Claude Code, `research-engine mcp-config --client claude-code` prints the
+`claude mcp add-json` command to run. On connection the server sends the agent
+instructions: what the corpus is, that it may be empty, how errors are
+reported and how material is added.
 
 No checkout or repository working directory is required. `research-engine --help` and
 `research-engine config --help` describe the installed command surface.

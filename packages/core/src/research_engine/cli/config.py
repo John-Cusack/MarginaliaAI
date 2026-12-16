@@ -1,10 +1,95 @@
-"""`research-engine config` — show how configuration actually resolved."""
+"""`research-engine config` — write the user's config file, and show how it resolved."""
 
 from __future__ import annotations
+
+import os
+import sys
+from datetime import date
 
 import typer
 
 config_app = typer.Typer(no_args_is_help=True)
+
+_TEMPLATE = """\
+# MarginaliaAI settings. Written by `research-engine config init` on {today}.
+# Every setting is an RE_ variable; `research-engine config show --all` lists
+# them with their current values. Lines starting with # are ignored.
+
+# Anthropic API key, used by the extraction and claim tools, which call an LLM.
+# Search, reading and quote verification need no key.
+{api_key_line}
+
+# PostgreSQL. Leave this unset and the engine runs its own PostgreSQL under
+# the data directory. Set it to use a server you run: a Docker container, or a
+# machine on your network.
+{db_url_line}
+
+# Where searches and reranking run. The defaults run on this computer and
+# download two models (about 4.6 GB) the first time they are needed. Reranking
+# on a CPU is slow; set RE_RERANKER_PROVIDER=none to skip it.
+# RE_EMBEDDING_PROVIDER=local_bge
+# RE_RERANKER_PROVIDER=local_bge
+
+# Log detail: DEBUG, INFO or WARNING.
+# RE_LOG_LEVEL=INFO
+"""
+
+
+@config_app.command("init")
+def init(
+    db_url: str | None = typer.Option(
+        None,
+        "--db-url",
+        help="A PostgreSQL you run yourself. Leave out to use the embedded one.",
+    ),
+    force: bool = typer.Option(False, "--force", help="Replace an existing file."),
+) -> None:
+    """Write the per-user config file, ~/.research-engine/.env.
+
+    An installed engine is started by an MCP client from a working directory
+    that is not yours, so a `.env` beside your files is never found. This file
+    is read from wherever the engine starts. Asks for the Anthropic API key at
+    a terminal; nothing is written to the command line or shell history.
+    """
+    from research_engine.config.settings import user_env_file
+
+    target = user_env_file()
+    if target.exists() and not force:
+        typer.echo(f"{target} already exists. Use --force to replace it.", err=True)
+        typer.echo("To see what it sets: research-engine config show", err=True)
+        raise typer.Exit(code=1)
+
+    api_key = ""
+    if sys.stdin.isatty() and sys.stdout.isatty():
+        api_key = typer.prompt(
+            "Anthropic API key (Enter to leave unset)",
+            default="",
+            hide_input=True,
+            show_default=False,
+        ).strip()
+
+    body = _TEMPLATE.format(
+        today=date.today().isoformat(),
+        api_key_line=f"RE_ANTHROPIC_API_KEY={api_key}" if api_key else "# RE_ANTHROPIC_API_KEY=",
+        db_url_line=f"RE_DB_URL={db_url}"
+        if db_url
+        else "# RE_DB_URL=postgresql+asyncpg://user:password@host:5432/research_engine",
+    )
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(body, encoding="utf-8")
+    if os.name != "nt":
+        # It may hold a key: readable by its owner alone.
+        os.chmod(target, 0o600)
+
+    typer.echo(f"Wrote {target}")
+    if not api_key:
+        typer.echo("No API key set; search and reading work without one.")
+    typer.echo(
+        "\nNext: connect an MCP client.\n"
+        "  research-engine mcp-config --write    # Claude Desktop\n"
+        "  research-engine mcp-config --client claude-code"
+    )
+
 
 _SOURCE_ORDER = {"override": 0, "environment": 1, "env file": 2, "default": 3}
 
@@ -47,9 +132,7 @@ def show(
     else:
         from sqlalchemy.engine import make_url
 
-        typer.echo(
-            f"database: {make_url(settings.db_url).render_as_string(hide_password=True)}"
-        )
+        typer.echo(f"database: {make_url(settings.db_url).render_as_string(hide_password=True)}")
     typer.echo("")
 
     shown = [r for r in reports if all_settings or r.source != "default"]

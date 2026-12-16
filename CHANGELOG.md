@@ -2,6 +2,39 @@
 
 ## Unreleased
 
+### An install that starts, and connects
+
+- The local embedding and reranking models are built the first time a text
+  needs them, not when the server starts. A base install (no
+  `local-inference` extra) now reaches the MCP handshake, serves every tool
+  that needs no model, and answers hybrid searches from keyword matching with
+  `degraded: ["embedding_unavailable"]`; the search that needed the model
+  reports the extra to install. Every command starts in about a second
+  instead of nine. Bulk commands (`ingest`, `embeddings backfill`, `reindex
+  chunks`) still check the embedder before doing any work.
+- `research-engine config init` writes the per-user settings file
+  `~/.research-engine/.env` (`RE_DATA_DIR` moves it), asking for the
+  Anthropic API key at a terminal. Settings resolution reads that file after
+  `RE_ENV_FILE` and the walk-up from the working directory, so an engine
+  started by an MCP client from an unrelated directory finds its settings.
+- `research-engine mcp-config` prints the client entry for this installation,
+  with the console script's absolute path and the resolved env file pinned;
+  `--write` adds it to Claude Desktop's config file (backing up the old one),
+  `--client claude-code` prints the `claude mcp add-json` command.
+- The server sends MCP `instructions`: what the corpus is and how much it
+  holds, that an empty one needs `research-engine ingest` in a terminal, what
+  `degraded` and the error envelope mean, and which plugins are enabled.
+- A `ConfigurationError` from any command prints as one `error:` line, not a
+  traceback. Logging is configured for every command, not only `serve`, so
+  `RE_LOG_LEVEL` applies everywhere; pretty logs carry no colour codes when
+  stderr is not a terminal; the automatic schema upgrade of the embedded
+  server no longer prints a line per migration; the `settings_loaded` debug
+  line no longer opens every command's output. `config show` masks the
+  password in `RE_DB_URL`.
+- The READMEs recommend one install line,
+  `uv tool install "marginalia-ai[local-inference,documents]"`, and state the
+  Python requirement and what the extras download.
+
 ### PostgreSQL comes with the install
 
 - With `RE_DB_URL` unset, the engine runs its own PostgreSQL from the

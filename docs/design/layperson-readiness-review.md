@@ -391,6 +391,14 @@ Sizes: small is an hour or two, medium a day, large several days.
 
 ## 8. Suggested order of work
 
+**Status, 2026-12-16.** Phase A is implemented on this branch: items 1
+(lazy models, keyword-only degrade, one-line errors), 2 (install line and
+requirements in both READMEs), 3 (`mcp-config`), 4 (`~/.research-engine/.env`
+and `config init`), 7 (server `instructions`) and 14 (logging for every
+command, no ANSI off a terminal, quiet automatic migrations, debug floor).
+Item 5 (`ingest_files` over MCP) is left for Phase C as planned; the agent
+is told, in its instructions, that ingestion happens in a terminal.
+
 Phase A, the install (items 1 to 4, 7, 14): after it, `pip install`,
 `research-engine mcp-config --write`, restart Claude Desktop, and the agent
 says hello and explains the corpus is empty. About three days.

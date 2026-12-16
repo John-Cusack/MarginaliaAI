@@ -2,14 +2,40 @@
 
 from __future__ import annotations
 
+import sys
+
 import typer
 from sqlalchemy.engine import make_url
+
+from research_engine.domain.errors import ConfigurationError
 
 app = typer.Typer(
     name="research-engine",
     help="Corpus Engine — turn a personal library into a research superpower.",
     no_args_is_help=True,
 )
+
+
+@app.callback()
+def _root() -> None:
+    """Configure logging for every command, not only `serve`.
+
+    `RE_LOG_LEVEL` and `RE_LOG_FORMAT` otherwise applied to the MCP server
+    alone, and every other command logged at structlog's defaults. Settings
+    that fail to load are not an error here: the command about to run will
+    raise the same error, with the handling `main` gives it.
+    """
+    from research_engine.config.settings import Settings, find_env_file
+    from research_engine.runtime import configure_logging
+
+    try:
+        # Quietly: the command's own `load_settings` warns about a missing
+        # file and runs the deployment guard; doing both here would say
+        # everything twice.
+        settings = Settings(_env_file=find_env_file(warn=False).path)  # type: ignore[call-arg]
+    except Exception:  # noqa: BLE001 - the command itself reports it
+        settings = Settings(_env_file=None)  # type: ignore[call-arg]
+    configure_logging(settings)
 
 
 # Import and register subcommands
@@ -22,6 +48,7 @@ from research_engine.cli.embeddings import embeddings_app
 from research_engine.cli.eval import eval_app
 from research_engine.cli.extraction import extraction_app
 from research_engine.cli.ingest import ingest_app
+from research_engine.cli.mcp_config import mcp_config_command
 from research_engine.cli.plugin import plugin_app
 from research_engine.cli.reindex import reindex_app
 from research_engine.cli.search import search_command
@@ -36,6 +63,7 @@ app.command("search", help="Search the corpus.")(search_command)
 app.command("verify-quote", help="Check a quotation against its source.")(verify_quote_command)
 app.add_typer(plugin_app, name="plugin", help="Manage plugins.")
 app.add_typer(serve_app, name="serve", help="Start the MCP server.")
+app.command("mcp-config", help="Print or write the MCP client configuration.")(mcp_config_command)
 app.add_typer(backup_app, name="backup", help="Backup and restore.")
 app.add_typer(config_app, name="config", help="Inspect configuration.")
 app.add_typer(database_app, name="db", help="Manage the database schema.")
@@ -87,5 +115,20 @@ async def _status():
         await container.close()
 
 
+def main() -> None:
+    """The console script: a configuration error is one line, not a traceback.
+
+    `ConfigurationError` is the engine telling the person what to change: an
+    extra to install, a variable to set, a database to upgrade. Typer would
+    otherwise print it under a forty-line Rich traceback, which is where a
+    first-time user stops reading.
+    """
+    try:
+        app()
+    except ConfigurationError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        raise SystemExit(2) from None
+
+
 if __name__ == "__main__":
-    app()
+    main()

@@ -13,7 +13,11 @@ from research_engine.adapters.storage.postgres.schema import metadata
 
 config = context.config
 
-if config.config_file_name is not None:
+# `alembic.ini` configures the alembic logger at INFO, so every `db upgrade`
+# names each revision it applies: right for a person who asked for one, noise
+# at every start of the embedded server, where `migration_config(quiet=True)`
+# leaves the ini's logging alone and only warnings reach stderr.
+if config.config_file_name is not None and not config.attributes.get("quiet"):
     fileConfig(config.config_file_name)
 
 target_metadata = metadata

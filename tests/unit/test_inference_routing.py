@@ -11,11 +11,17 @@ import pytest
 
 from research_engine.adapters.embedding.wire import ModelMismatch
 from research_engine.adapters.inference.routing import (
+    LazyEmbedding,
+    LazyReranker,
     QueryEmbeddingWithFallback,
     build_inference,
 )
 from research_engine.config.settings import Settings
-from research_engine.domain.errors import ConfigurationError, EmbeddingUnavailable
+from research_engine.domain.errors import (
+    ConfigurationError,
+    EmbeddingUnavailable,
+    RerankUnavailable,
+)
 
 HOST = "http://gpu-host:9882"
 
@@ -132,3 +138,104 @@ class TestQueryFallback:
 
         with pytest.raises(Exception):  # noqa: B017, PT011 - any failure, never a silent local run
             await backends.bulk_embedding.embed_batch(["x"])
+
+
+class TestLazyLocal:
+    """The local models are built on first use, not when the container is.
+
+    Importing sentence-transformers was 7.3 s of a 9 s command start and the
+    one reason a base install could not reach the MCP handshake. A server that
+    cannot embed still verifies quotes and answers keyword searches.
+    """
+
+    def test_local_mode_imports_no_model_library(self, monkeypatch):
+        import sys
+
+        for name in list(sys.modules):
+            if name.startswith(("sentence_transformers", "torch")):
+                monkeypatch.delitem(sys.modules, name)
+        monkeypatch.setitem(sys.modules, "sentence_transformers", None)
+
+        backends = build_inference(
+            Settings(embedding_provider="local_bge", reranker_provider="local_bge")
+        )
+
+        assert isinstance(backends.query_embedding, LazyEmbedding)
+        assert isinstance(backends.reranker, LazyReranker)
+        assert not backends.query_embedding.loaded
+        assert "first use" in backends.summary
+
+    def test_identity_is_known_before_the_model_exists(self):
+        """Search reads model_name and dim to choose the vector namespace."""
+        lazy = LazyEmbedding("BAAI/bge-m3", 1024, lambda: FakeEmbedding())
+
+        assert (lazy.model_name, lazy.dim, lazy.model_version) == ("BAAI/bge-m3", 1024, "1.0")
+        assert not lazy.loaded
+
+    @pytest.mark.asyncio
+    async def test_the_first_embed_builds_once(self):
+        built = []
+
+        def build():
+            built.append(True)
+            return FakeEmbedding()
+
+        lazy = LazyEmbedding("BAAI/bge-m3", 1024, build)
+        await lazy.embed("mishpat")
+        await lazy.embed_batch(["a", "b"])
+
+        assert built == [True]
+        assert lazy.loaded
+
+    @pytest.mark.asyncio
+    async def test_a_missing_extra_is_an_outage_with_the_install_hint(self):
+        """The hint arrives on the search that needed the model, chained to its cause."""
+
+        def build():
+            raise ConfigurationError("Install marginalia-ai[local-inference].")
+
+        lazy = LazyEmbedding("BAAI/bge-m3", 1024, build)
+
+        with pytest.raises(EmbeddingUnavailable, match=r"local-inference") as caught:
+            await lazy.embed("mishpat")
+        assert isinstance(caught.value.__cause__, ConfigurationError)
+
+    @pytest.mark.asyncio
+    async def test_a_missing_reranker_degrades_rather_than_failing(self):
+        def build():
+            raise ConfigurationError("Install marginalia-ai[local-inference].")
+
+        lazy = LazyReranker("BAAI/bge-reranker-v2-m3", build)
+
+        with pytest.raises(RerankUnavailable, match=r"local-inference"):
+            await lazy.rerank("q", [], ["text"], 1)
+
+    @pytest.mark.asyncio
+    async def test_empty_input_never_builds_anything(self):
+        lazy = LazyEmbedding("BAAI/bge-m3", 1024, lambda: pytest.fail("built"))
+        reranker = LazyReranker("m", lambda: pytest.fail("built"))
+
+        assert await lazy.embed_batch([]) == []
+        assert await reranker.rerank("q", [], [], 3) == []
+
+    def test_ensure_bulk_ready_builds_the_local_embedder_up_front(self):
+        """Bulk commands call this so a missing extra fails before parsing."""
+        backends = build_inference(
+            Settings(embedding_provider="local_bge", reranker_provider="none")
+        )
+        backends.bulk_embedding._build = FakeEmbedding  # noqa: SLF001
+
+        backends.ensure_bulk_ready()
+
+        assert backends.bulk_embedding.loaded
+
+    def test_ensure_bulk_ready_leaves_a_remote_client_alone(self):
+        backends = build_inference(
+            Settings(
+                embedding_provider="remote_api",
+                reranker_provider="none",
+                inference_base_url=HOST,
+            )
+        )
+
+        backends.ensure_bulk_ready()  # no network, no error

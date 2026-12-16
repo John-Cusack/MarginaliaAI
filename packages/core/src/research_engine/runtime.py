@@ -26,7 +26,9 @@ def configure_logging(settings: Settings) -> None:
             structlog.contextvars.merge_contextvars,
             structlog.processors.add_log_level,
             structlog.processors.TimeStamper(fmt="iso"),
-            structlog.dev.ConsoleRenderer()
+            # Colour only for a person at a terminal. Under Claude Desktop
+            # stderr is a log file, and escape codes there are noise.
+            structlog.dev.ConsoleRenderer(colors=sys.stderr.isatty())
             if settings.log_format == "pretty"
             else structlog.processors.JSONRenderer(),
         ],
@@ -41,11 +43,14 @@ async def run_mcp_server(settings: Settings | None = None) -> None:
     settings = settings or load_settings()
     configure_logging(settings)
 
+    from research_engine.mcp.instructions import server_instructions
     from research_engine.mcp.server import build_mcp_server
 
     container = await build_container(settings)
     try:
-        server = build_mcp_server(container)
+        server = build_mcp_server(
+            container, instructions=await server_instructions(container)
+        )
         # MCP stdio transport
         from mcp.server.stdio import stdio_server
         async with stdio_server() as (read_stream, write_stream):

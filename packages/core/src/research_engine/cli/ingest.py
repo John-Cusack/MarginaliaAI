@@ -10,6 +10,7 @@ from pathlib import Path  # noqa: TC003
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 from rich.progress import Progress
 
 ingest_app = typer.Typer()
@@ -33,7 +34,7 @@ async def _ingest(sources: list[Path], plugin: str | None, concurrency: int):
     )
     from research_engine.composition import build_container
     from research_engine.config import load_settings
-    from research_engine.domain.errors import IngestRefused
+    from research_engine.domain.errors import EmbeddingUnavailable, IngestRefused
 
     settings = load_settings(ingest_concurrency=concurrency)
     # Wake the GPU host before touching the database, so a cold card fails
@@ -43,16 +44,24 @@ async def _ingest(sources: list[Path], plugin: str | None, concurrency: int):
     try:
         await ensure_gpu_host_ready(settings)
     except GpuHostError as exc:
-        console.print(f"[red]{exc}[/red]")
+        console.print(f"[red]{escape(str(exc))}[/red]")
         raise typer.Exit(code=1) from exc
     container = await build_container(settings)
     try:
+        # The embedder is built on first use. Build it now, so a missing
+        # `local-inference` extra is one line here and not a failure after
+        # every document has been parsed.
+        try:
+            container.inference.ensure_bulk_ready()
+        except EmbeddingUnavailable as exc:
+            console.print(f"[red]{escape(str(exc))}[/red]")
+            raise typer.Exit(code=1) from exc
         with Progress(console=console) as progress:
             task = progress.add_task("Ingesting...", total=None)
             try:
                 stats = await container.ingestion.ingest_paths(sources, plugin_hint=plugin)
             except IngestRefused as exc:
-                console.print(f"[red]{exc}[/red]")
+                console.print(f"[red]{escape(str(exc))}[/red]")
                 raise typer.Exit(code=1) from exc
             progress.update(task, completed=True)
 

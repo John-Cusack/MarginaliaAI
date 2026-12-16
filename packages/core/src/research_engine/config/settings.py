@@ -21,6 +21,18 @@ ENV_PREFIX = "RE_"
 SECRET_FIELDS = frozenset(
     {"anthropic_api_key", "openai_compatible_api_key", "embedding_api_key"}
 )
+#: Fields holding a URL that may carry a password, shown with it masked.
+URL_FIELDS = frozenset({"db_url"})
+
+
+def _redact_url(value: str) -> str:
+    """A connection URL with its password replaced, or the raw text if unparseable."""
+    from sqlalchemy.engine import make_url
+
+    try:
+        return make_url(value).render_as_string(hide_password=True)
+    except Exception:  # noqa: BLE001 - a malformed URL is still worth showing
+        return value
 
 
 class Settings(BaseSettings):
@@ -254,7 +266,20 @@ class EnvFileResolution:
         return self.path is not None and self.path.is_file()
 
 
-def find_env_file(start: Path | None = None) -> EnvFileResolution:
+def user_env_file() -> Path:
+    """The per-user config file: ``.env`` in the data directory.
+
+    ``~/.research-engine/.env`` unless ``RE_DATA_DIR`` in the process
+    environment moves the data directory. Only the environment can move it,
+    not the file itself, since the file has to be found before it is read.
+    `research-engine config init` writes it.
+    """
+    base = os.environ.get(f"{ENV_PREFIX}DATA_DIR")
+    root = Path(base).expanduser() if base else Path.home() / ".research-engine"
+    return root / ".env"
+
+
+def find_env_file(start: Path | None = None, *, warn: bool = True) -> EnvFileResolution:
     """Locate the .env file, independent of where the process was started.
 
     ``env_file: ".env"`` in pydantic-settings resolves against the *current
@@ -269,17 +294,24 @@ def find_env_file(start: Path | None = None) -> EnvFileResolution:
     1. ``RE_ENV_FILE`` if set — explicit always wins, and a bad path is loud.
     2. The nearest ``.env`` walking up from *start*, stopping at the directory
        that holds ``pyproject.toml`` so the search cannot wander into ``$HOME``.
+    3. The per-user file, `user_env_file`. An installed engine is started by
+       an MCP client from a working directory that is never the user's, so
+       the walk-up finds nothing; this is where its settings live.
+
+    ``warn=False`` keeps the missing-file warning quiet, for a caller that
+    only needs the path and knows the command about to run will say it.
     """
     override = os.environ.get(f"{ENV_PREFIX}ENV_FILE")
     if override:
         path = Path(override).expanduser()
         if not path.is_file():
-            logger.warning(
-                "env_file_missing",
-                path=str(path),
-                detail=f"{ENV_PREFIX}ENV_FILE points at a file that does not exist; "
-                "settings fall back to environment variables and defaults.",
-            )
+            if warn:
+                logger.warning(
+                    "env_file_missing",
+                    path=str(path),
+                    detail=f"{ENV_PREFIX}ENV_FILE points at a file that does not exist; "
+                    "settings fall back to environment variables and defaults.",
+                )
             return EnvFileResolution(
                 None, f"{ENV_PREFIX}ENV_FILE={override} (missing)", explicit=True
             )
@@ -292,7 +324,12 @@ def find_env_file(start: Path | None = None) -> EnvFileResolution:
             return EnvFileResolution(candidate, f"nearest .env above {origin}")
         if (directory / "pyproject.toml").is_file():
             break
-    return EnvFileResolution(None, f"no .env found above {origin}")
+    user_file = user_env_file()
+    if user_file.is_file():
+        return EnvFileResolution(user_file.resolve(), f"user config file {user_file}")
+    return EnvFileResolution(
+        None, f"no .env found above {origin}, and no user config file at {user_file}"
+    )
 
 
 def _env_file_keys(path: Path | None) -> set[str]:
@@ -354,6 +391,8 @@ def describe_settings(
             value = "SET" if raw is not None else "unset"
         elif raw is None:
             value = "unset"
+        elif name in URL_FIELDS and raw:
+            value = _redact_url(str(raw))
         else:
             value = str(raw)
 

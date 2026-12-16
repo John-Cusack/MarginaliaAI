@@ -32,8 +32,10 @@ class LocalBGEEmbedding:
         return self._dim
 
     async def embed(self, text: str) -> list[float]:
-        loop = asyncio.get_event_loop()
-        model = self._ensure_model()
+        loop = asyncio.get_running_loop()
+        # Loading (and on first use, downloading) the model is seconds to
+        # minutes of blocking work; off the loop so the server keeps answering.
+        model = await loop.run_in_executor(None, self._ensure_model)
         embedding = await loop.run_in_executor(
             None, partial(model.encode, text, normalize_embeddings=True)
         )
@@ -42,8 +44,8 @@ class LocalBGEEmbedding:
     async def embed_batch(self, texts: list[str]) -> list[list[float]]:
         if not texts:
             return []
-        loop = asyncio.get_event_loop()
-        model = self._ensure_model()
+        loop = asyncio.get_running_loop()
+        model = await loop.run_in_executor(None, self._ensure_model)
         embeddings = await loop.run_in_executor(
             None, partial(model.encode, texts, normalize_embeddings=True, batch_size=32)
         )

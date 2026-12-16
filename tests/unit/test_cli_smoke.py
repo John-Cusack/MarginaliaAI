@@ -31,6 +31,7 @@ COMMAND_GROUPS = [
     "embeddings",
     "extraction",
     "ingest",
+    "mcp-config",
     "plugin",
     "reindex",
     "search",

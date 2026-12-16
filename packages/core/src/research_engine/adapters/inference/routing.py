@@ -197,6 +197,112 @@ class WakeOnUnavailableReranker:
             raise
 
 
+class LazyEmbedding:
+    """A local embedder that is built on first use, not at startup.
+
+    Building `LocalBGEEmbedding` imports sentence-transformers and torch, which
+    measured 7.3 s of a 9 s command start, and fails outright when the
+    `local-inference` extra is not installed. Neither belongs on the path to the
+    MCP handshake: a server that cannot embed can still verify quotes, read
+    documents, report corpus statistics and answer keyword searches. So the
+    identity (name, version, dimension) is known up front, from settings, and
+    the model is built the first time a text actually needs embedding.
+
+    A build that fails raises `EmbeddingUnavailable` carrying the install hint,
+    which is the signal `HybridSearchService` already degrades on and the bulk
+    paths already stop on. The cause is preserved as `__cause__`.
+    """
+
+    def __init__(
+        self,
+        model_name: str,
+        dim: int,
+        build: Callable[[], EmbeddingPort],
+    ) -> None:
+        self._model_name = model_name
+        self._dim = dim
+        self._build = build
+        self._inner: EmbeddingPort | None = None
+
+    @property
+    def model_name(self) -> str:
+        return self._model_name
+
+    @property
+    def model_version(self) -> str:
+        return self._inner.model_version if self._inner is not None else "1.0"
+
+    @property
+    def dim(self) -> int:
+        return self._dim
+
+    @property
+    def loaded(self) -> bool:
+        """Whether the real adapter exists yet (its weights may still be unloaded)."""
+        return self._inner is not None
+
+    def ensure_ready(self) -> EmbeddingPort:
+        """Build the adapter now, so a long job fails here rather than mid-run.
+
+        Raises:
+            EmbeddingUnavailable: the local inference extra is not installed.
+        """
+        if self._inner is None:
+            try:
+                self._inner = self._build()
+            except ConfigurationError as exc:
+                raise EmbeddingUnavailable(str(exc)) from exc
+        return self._inner
+
+    async def embed(self, text: str) -> list[float]:
+        return await self.ensure_ready().embed(text)
+
+    async def embed_batch(self, texts: Sequence[str]) -> list[list[float]]:
+        if not texts:
+            return []
+        return await self.ensure_ready().embed_batch(list(texts))
+
+
+class LazyReranker:
+    """A local reranker built on first use; see `LazyEmbedding` for why.
+
+    A build that fails raises `RerankUnavailable`, so the search returns its
+    fused ranking flagged `rerank_unavailable` instead of failing.
+    """
+
+    def __init__(self, model_name: str, build: Callable[[], RerankerPort]) -> None:
+        self._model_name = model_name
+        self._build = build
+        self._inner: RerankerPort | None = None
+
+    @property
+    def model_name(self) -> str:
+        return self._model_name
+
+    @property
+    def model_version(self) -> str:
+        return "1.0"
+
+    @property
+    def loaded(self) -> bool:
+        return self._inner is not None
+
+    def ensure_ready(self) -> RerankerPort:
+        if self._inner is None:
+            try:
+                self._inner = self._build()
+            except ConfigurationError as exc:
+                raise RerankUnavailable(str(exc)) from exc
+        return self._inner
+
+    async def rerank(
+        self, query: str, passage_ids: list[UUID], texts: list[str], k: int
+    ) -> list[tuple[UUID, float]]:
+        if not texts:
+            return []
+        return await self.ensure_ready().rerank(query, passage_ids, texts, k)
+
+
 @dataclass
 class InferenceBackends:
     """The adapters the composition root wires in, plus how to shut them down."""
@@ -206,6 +312,21 @@ class InferenceBackends:
     reranker: RerankerPort
     summary: str
     closeables: list[Any] = field(default_factory=list)
+
+    def ensure_bulk_ready(self) -> None:
+        """Fail now if corpus-wide embedding cannot run at all.
+
+        For the lazily built local embedder this imports the adapter and so
+        reports a missing `local-inference` extra before any document is
+        parsed. Remote clients have no cheap equivalent and are left alone;
+        their first batch reports an unreachable host in the same way.
+
+        Raises:
+            EmbeddingUnavailable: the embedder cannot be built.
+        """
+        ensure = getattr(self.bulk_embedding, "ensure_ready", None)
+        if ensure is not None:
+            ensure()
 
     async def close(self) -> None:
         for target in self.closeables:
@@ -266,8 +387,12 @@ def build_inference(settings: Settings) -> InferenceBackends:
     )
 
     if embed_mode == "local_bge":
-        query_embedding = bulk_embedding = local_embedding()
-        embed_summary = f"embedding local ({settings.embedding_model})"
+        # Built on first use: the import alone is most of a command's start-up,
+        # and a missing extra must not keep the server from its handshake.
+        query_embedding = bulk_embedding = LazyEmbedding(
+            settings.embedding_model, settings.embedding_dim, local_embedding
+        )
+        embed_summary = f"embedding local ({settings.embedding_model}), loaded on first use"
     else:
         assert base_url is not None  # _resolve_mode guarantees it
         remote = RemoteEmbeddingClient(
@@ -302,16 +427,21 @@ def build_inference(settings: Settings) -> InferenceBackends:
         reranker: RerankerPort = NoopReranker()
         rerank_summary = "reranking disabled"
     elif rerank_mode == "local_bge":
-        try:
-            from research_engine.adapters.reranker.local_bge import LocalBGEReranker
-        except ImportError as exc:
-            raise ConfigurationError(
-                "Local reranking support is not installed. Install "
-                "marginalia-ai[local-inference], set "
-                "RE_RERANKER_PROVIDER=remote_api, or disable reranking."
-            ) from exc
-        reranker = LocalBGEReranker(settings.reranker_model)
-        rerank_summary = f"reranking local ({settings.reranker_model})"
+
+        def local_reranker() -> RerankerPort:
+            try:
+                from research_engine.adapters.reranker.local_bge import LocalBGEReranker
+            except ImportError as exc:
+                raise ConfigurationError(
+                    "Local reranking support is not installed. Install "
+                    "marginalia-ai[local-inference], set "
+                    "RE_RERANKER_PROVIDER=remote_api, or disable reranking "
+                    "with RE_RERANKER_PROVIDER=none."
+                ) from exc
+            return LocalBGEReranker(settings.reranker_model)
+
+        reranker = LazyReranker(settings.reranker_model, local_reranker)
+        rerank_summary = f"reranking local ({settings.reranker_model}), loaded on first use"
     else:
         assert base_url is not None
         remote_reranker = RemoteReranker(

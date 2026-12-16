@@ -94,7 +94,9 @@ class TestModeSelection:
         )
         upgraded: list[str] = []
         monkeypatch.setattr(server, "start_embedded", lambda data_dir: handle)
-        monkeypatch.setattr(server, "upgrade_schema", lambda url: upgraded.append(url))
+        monkeypatch.setattr(
+            server, "upgrade_schema", lambda url, quiet=False: upgraded.append(url)
+        )
         settings = Settings(data_dir=tmp_path, _env_file=None)
 
         assert resolve_database(settings) is handle
@@ -246,3 +248,22 @@ def test_status_prints_the_handle_not_the_settings(monkeypatch: pytest.MonkeyPat
     asyncio.run(main._status())  # noqa: SLF001
 
     assert "Database:   embedded PostgreSQL in /home/a/.research-engine/postgres" in lines
+
+
+class TestQuietMigrations:
+    def test_the_automatic_upgrade_asks_for_quiet(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Twenty Alembic INFO lines on every start are noise; `db upgrade` keeps them."""
+        from alembic import command
+
+        from research_engine.adapters.storage.postgres.migrations import runner
+
+        seen: list[tuple[bool, str]] = []
+        monkeypatch.setattr(
+            command, "upgrade", lambda config, revision: seen.append((config.attributes["quiet"], revision))
+        )
+
+        server.upgrade_schema("postgresql+asyncpg://x@/y", quiet=True)
+        server.upgrade_schema("postgresql+asyncpg://x@/y")
+
+        assert seen == [(True, "head"), (False, "head")]
+        assert runner.migration_config("postgresql+asyncpg://x@/y").attributes["quiet"] is False

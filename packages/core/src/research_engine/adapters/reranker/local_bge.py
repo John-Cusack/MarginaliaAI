@@ -45,9 +45,10 @@ class LocalBGEReranker:
         """Relevance of each text to *query*, in input order."""
         if not texts:
             return []
-        model = self._ensure_model()
+        loop = asyncio.get_running_loop()
+        # Model load off the loop, as in the embedding adapter.
+        model = await loop.run_in_executor(None, self._ensure_model)
         pairs = [[query, t] for t in texts]
-        loop = asyncio.get_event_loop()
         scores = await loop.run_in_executor(None, partial(model.predict, pairs))
         return [float(s) for s in scores]
 

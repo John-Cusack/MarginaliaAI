@@ -29,21 +29,37 @@ each plugin's `plugin.yaml`, and the migrations themselves.
 
 ## Quick Start
 
-Install the public distribution:
+You need Python 3.11 or newer. Install the engine as a command-line tool in
+its own environment, write its settings file, and connect Claude Desktop:
 
 ```bash
-python -m pip install marginalia-ai
-research-engine serve
+uv tool install "marginalia-ai[local-inference,documents]"   # or: pipx install "marginalia-ai[local-inference,documents]"
+research-engine config init
+research-engine mcp-config --write
 ```
 
-That is the whole install. The engine runs its own PostgreSQL, with `vector`,
-`pg_trgm` and `ltree`, from a wheel it depends on; the first command that needs
-the database creates one under `~/.research-engine/postgres`, and the server
-stops when the last engine process exits. No Docker, nothing to set up first.
-To use a PostgreSQL you run yourself instead, whether a Docker container or a
-server on your LAN or Tailscale network, set `RE_DB_URL`; the
-[installed-package database notes](packages/core/README.md) cover both modes
-and how to configure an MCP client.
+Then quit and reopen Claude Desktop. The `research-engine` server appears in
+its tools, and the agent is told what the corpus holds, which at this point is
+nothing; add material with `research-engine ingest <file-or-folder>`.
+
+What the install line buys: `local-inference` runs search embedding and
+reranking on your own computer (it brings PyTorch, a large download, and the
+two models, about 4.6 GB, arrive the first time a search or ingest needs
+them); `documents` parses PDF, EPUB and HTML. Without the extras the server
+still starts, verifies quotes and answers keyword searches, and says what to
+install when a tool needs more. `config init` writes
+`~/.research-engine/.env`, read from wherever the engine starts; `mcp-config`
+writes an entry with this installation's absolute path into
+`claude_desktop_config.json` (`--client claude-code` prints the equivalent
+`claude mcp add-json` command).
+
+The engine runs its own PostgreSQL, with `vector`, `pg_trgm` and `ltree`,
+from a wheel it depends on; the first command that needs the database creates
+one under `~/.research-engine/postgres`, and the server stops when the last
+engine process exits. No Docker, nothing to set up first. To use a PostgreSQL
+you run yourself instead, whether a Docker container or a server on your LAN
+or Tailscale network, set `RE_DB_URL`; the
+[installed-package database notes](packages/core/README.md) cover both modes.
 
 From a source checkout (needs a Rust toolchain: `uv sync` compiles the
 `research_engine._native` extension, and rebuilds it when crates change):
@@ -117,7 +133,17 @@ lifecycle; `research-engine work --help` lists it.
 
 ## Configuration
 
-Create a `.env` file in the project root:
+Settings are `RE_` environment variables, read from the first of: the file
+`RE_ENV_FILE` names; the nearest `.env` above the working directory, up to a
+`pyproject.toml`; the per-user file `~/.research-engine/.env`. An installed
+engine uses the last one, which `research-engine config init` writes:
+
+```env
+RE_ANTHROPIC_API_KEY=sk-ant-...
+```
+
+A source checkout keeps a `.env` in the project root instead, pointing at the
+development database:
 
 ```env
 RE_DB_URL=postgresql+asyncpg://re_dev:re_dev_pass@localhost:5435/research_engine
@@ -129,7 +155,10 @@ data directory; the default is `~/.research-engine/postgres`). Set it to reach
 any PostgreSQL 15 or newer that has `vector`, `pg_trgm` and `ltree`: the Docker
 container above, or a server elsewhere on your network.
 
-All settings use the `RE_` prefix. See `packages/core/src/research_engine/config/settings.py` for the full list.
+`research-engine config show` prints which file was read and where each value
+came from. `RE_LOG_LEVEL` (`DEBUG`, `INFO`, `WARNING`) applies to every
+command. See `packages/core/src/research_engine/config/settings.py` for the
+full list.
 
 Offloading embedding and reranking to a GPU host — and keeping its card free
 unless bulk work is running — is covered in [docs/gpu-embed-host.md](docs/gpu-embed-host.md).

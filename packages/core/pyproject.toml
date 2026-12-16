@@ -82,7 +82,7 @@ dev = [
 ]
 
 [project.scripts]
-research-engine = "research_engine.cli.main:app"
+research-engine = "research_engine.cli.main:main"
 
 [project.urls]
 Homepage = "https://github.com/John-Cusack/MarginaliaAI"

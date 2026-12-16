@@ -103,7 +103,8 @@ def resolve_database(settings: Settings, *, migrate: bool = True) -> DatabaseHan
 
     handle = start_embedded(settings.resolved_db_dir)
     if migrate:
-        upgrade_schema(handle.url)
+        upgrade_schema(handle.url, quiet=True)
+        logger.debug("embedded_db_schema_current", data_dir=str(handle.data_dir))
     return handle
 
 
@@ -186,15 +187,19 @@ def stop_embedded(data_dir: Path) -> bool:
     return True
 
 
-def upgrade_schema(url: str, revision: str = "head") -> None:
-    """Bring the database at ``url`` to ``revision`` with the packaged migrations."""
+def upgrade_schema(url: str, revision: str = "head", *, quiet: bool = False) -> None:
+    """Bring the database at ``url`` to ``revision`` with the packaged migrations.
+
+    ``quiet`` suppresses Alembic's per-revision log lines; see
+    `migrations.runner.migration_config`.
+    """
     from alembic import command
 
     from research_engine.adapters.storage.postgres.migrations.runner import (
         migration_config,
     )
 
-    command.upgrade(migration_config(url), revision)
+    command.upgrade(migration_config(url, quiet=quiet), revision)
 
 
 def asyncpg_url(libpq_uri: str) -> str:

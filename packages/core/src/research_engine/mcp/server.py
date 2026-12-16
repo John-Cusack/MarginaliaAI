@@ -24,8 +24,10 @@ import structlog
 from mcp.server import Server
 from mcp.server.stdio import stdio_server
 
+from research_engine import __version__
 from research_engine.config.settings import load_settings
 from research_engine.mcp.dispatch import register_core_tools
+from research_engine.mcp.instructions import server_instructions
 
 logger = structlog.get_logger()
 
@@ -34,20 +36,23 @@ logger = structlog.get_logger()
 # Server construction
 # ---------------------------------------------------------------------------
 
-def build_mcp_server(container: Any) -> Server:
+def build_mcp_server(container: Any, *, instructions: str | None = None) -> Server:
     """Create an MCP ``Server`` and register all tools.
 
     Parameters
     ----------
     container:
         A fully-wired :class:`Container` from ``composition.build_container``.
+    instructions:
+        Text the client puts in the agent's context at connection time; see
+        `mcp.instructions.server_instructions`. None sends nothing.
 
     Returns
     -------
     Server
         The configured MCP server, ready to be run with a transport.
     """
-    server = Server("research-engine")
+    server = Server("research-engine", version=__version__, instructions=instructions)
 
     # Register all core + plugin tools (plugin tools are wired alongside core).
     register_core_tools(server, container)
@@ -67,7 +72,7 @@ async def _run() -> None:
     settings = load_settings()
     container = await build_container(settings)
 
-    server = build_mcp_server(container)
+    server = build_mcp_server(container, instructions=await server_instructions(container))
 
     logger.info("mcp_server_starting", transport="stdio")
     async with stdio_server() as (read_stream, write_stream):
