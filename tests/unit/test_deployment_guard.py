@@ -1,8 +1,9 @@
 """A deployed MCP profile refuses configuration it did not choose.
 
 The bug this guards: a reference server whose env file failed to load would
-attach to the built-in development database, and one started from inside a
-checkout would read that checkout's `.env` — both silently.
+start an empty embedded database of its own (before 0.7, it attached to the
+built-in development URL), and one started from inside a checkout would read
+that checkout's `.env` — both silently.
 """
 
 from __future__ import annotations
@@ -57,13 +58,13 @@ def test_profile_from_a_walked_up_env_file_is_refused(
         load_settings()
 
 
-def test_profile_on_the_development_database_is_refused(
+def test_profile_on_the_embedded_database_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     env = tmp_path / "eng.env"
     env.write_text("RE_MCP_PROFILE=reference\n")
     monkeypatch.setenv("RE_ENV_FILE", str(env))
-    with pytest.raises(ConfigurationError, match="development database"):
+    with pytest.raises(ConfigurationError, match="embedded database"):
         load_settings()
 
 

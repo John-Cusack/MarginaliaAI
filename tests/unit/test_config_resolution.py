@@ -170,19 +170,20 @@ def test_a_value_equal_to_the_default_is_still_attributed_to_the_file(
 ) -> None:
     """The exact confusion this command exists to end.
 
-    `.env` set db_url to the same string as the default, so comparing value to
-    default said "default" and the file looked unread.
+    `.env` set a value to the same string as the default, so comparing value
+    to default said "default" and the file looked unread. (It was `db_url`,
+    back when that had a default; any string-valued setting shows it.)
     """
-    default_url = type(Settings()).model_fields["db_url"].default
+    default_model = type(Settings()).model_fields["embedding_model"].default
     env = tmp_path / "custom.env"
-    env.write_text(f"RE_DB_URL={default_url}\n")
+    env.write_text(f"RE_EMBEDDING_MODEL={default_model}\n")
     monkeypatch.setenv(f"{ENV_PREFIX}ENV_FILE", str(env))
 
     resolution = find_env_file(tmp_path)
     settings = Settings(_env_file=resolution.path)  # type: ignore[arg-type]
-    report = {r.name: r for r in describe_settings(settings, resolution)}["db_url"]
+    report = {r.name: r for r in describe_settings(settings, resolution)}["embedding_model"]
 
-    assert report.value == default_url
+    assert report.value == default_model
     assert report.source == "env file"
 
 

@@ -10,7 +10,6 @@ from sqlalchemy import pool
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from research_engine.adapters.storage.postgres.schema import metadata
-from research_engine.config import load_settings
 
 config = context.config
 
@@ -20,11 +19,27 @@ if config.config_file_name is not None:
 target_metadata = metadata
 
 
+def database_url() -> str:
+    """The database to migrate.
+
+    `migration_config(db_url)` hands one over in ``config.attributes``; the
+    bare ``alembic`` command does not, and then settings decide, which in
+    embedded mode starts the server. Resolved outside any event loop because
+    starting the server may run synchronous subprocesses.
+    """
+    url = config.attributes.get("db_url")
+    if url:
+        return url
+    from research_engine.adapters.storage.postgres.server import resolve_database
+    from research_engine.config import load_settings
+
+    return resolve_database(load_settings(), migrate=False).url
+
+
 def run_migrations_offline() -> None:
     """Run migrations in 'offline' mode."""
-    settings = load_settings()
     context.configure(
-        url=settings.db_url,
+        url=database_url(),
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
@@ -39,9 +54,8 @@ def do_run_migrations(connection) -> None:
         context.run_migrations()
 
 
-async def run_async_migrations() -> None:
-    settings = load_settings()
-    connectable = create_async_engine(settings.db_url, poolclass=pool.NullPool)
+async def run_async_migrations(url: str) -> None:
+    connectable = create_async_engine(url, poolclass=pool.NullPool)
     async with connectable.connect() as connection:
         await connection.run_sync(do_run_migrations)
     await connectable.dispose()
@@ -49,7 +63,7 @@ async def run_async_migrations() -> None:
 
 def run_migrations_online() -> None:
     """Run migrations in 'online' mode."""
-    asyncio.run(run_async_migrations())
+    asyncio.run(run_async_migrations(database_url()))
 
 
 if context.is_offline_mode():

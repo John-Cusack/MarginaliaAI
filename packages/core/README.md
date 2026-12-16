@@ -106,25 +106,47 @@ should follow those tool descriptions instead of guessing parameters. See the
 
 ## Database
 
-Use PostgreSQL 15 or newer with `vector`, `pg_trgm`, and `ltree` available. Creating extensions
-may require an elevated database role. Set the async URL explicitly:
+By default the engine runs PostgreSQL itself. The `embedded-postgres`
+dependency carries PostgreSQL 18 with `vector`, `pg_trgm` and `ltree`. The
+first command that needs the database initialises a cluster under
+`~/.research-engine/postgres` (`RE_DB_DIR` moves it), brings its schema to the
+packaged head and starts the server. Every engine process on the machine shares
+that server, and it stops when the last one exits. Idle, it holds about 30 MB.
 
 ```bash
-export RE_DB_URL='postgresql+asyncpg://user:password@localhost:5432/research_engine'
+research-engine serve      # nothing to set up first
+research-engine status     # reports "embedded PostgreSQL in …"
+```
+
+To use a PostgreSQL you run yourself, set the async URL. Any PostgreSQL 15 or
+newer with `vector`, `pg_trgm` and `ltree` available will do (creating
+extensions may require an elevated database role): the Docker container under
+`tools/dev-postgres`, or a server on another machine.
+
+```bash
+export RE_DB_URL='postgresql+asyncpg://user:password@db.example:5432/research_engine'
 research-engine db upgrade
 research-engine doctor
 ```
 
-Runtime commands refuse an outdated schema and report the exact upgrade command;
-they never migrate the database implicitly.
+Against your own server, runtime commands refuse an outdated schema and report
+the exact upgrade command; they never migrate it implicitly, because other
+clients may share it. The embedded server is this installation's alone, so its
+schema is brought to the packaged head on every open.
 
-`pg_dump` and `pg_restore` are external requirements. Backups include every
-database schema:
+Backups include every database schema and work the same in both modes. The
+embedded server is dumped and restored with the `pg_dump` and `pg_restore` that
+ship beside it; your own server uses the tools on `PATH` when they are there,
+and the bundled ones otherwise.
 
 ```bash
 research-engine backup create corpus.dump
 research-engine backup restore corpus.dump
 ```
+
+A corpus moves between the two modes the same way: `backup create` with the old
+`RE_DB_URL`, then `backup restore` with it unset. `restore` drops the archive's
+ownership so a dump taken as one role restores as another.
 
 ## Run over MCP
 

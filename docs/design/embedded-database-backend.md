@@ -415,6 +415,34 @@ GPU host's idle-exit. The first query after a restart is cold.
 Option B is several weeks plus the ongoing dual-dialect tax; Option C adds
 cross-store consistency on top of B.
 
+### 7.5 Status, 2026-12-16
+
+Phase 0 is done (§8). Phases 1 and 2 are implemented on this branch:
+
+- `adapters/storage/postgres/server.py`: `resolve_database(settings)` returns
+  a `DatabaseHandle` for the server named by `RE_DB_URL`, or starts the
+  embedded one under `RE_DB_DIR` (default `~/.research-engine/postgres`),
+  creates the `research_engine` database on first use, applies
+  `maintenance_work_mem = 256MB` and `work_mem = 16MB` to a new cluster, and
+  prunes dead PIDs from the wheel's handle list before attaching, which closes
+  the crash leak of §8.5. Embedded clusters are migrated to the packaged head
+  on every open; servers named by URL are never migrated implicitly.
+- `Settings.db_url` is `None` by default; `db_dir` is new. The deployment guard
+  refuses a profile without `RE_DB_URL` as it refused the development default.
+- `build_container`, the plugin commands, `db upgrade`/`db current`, the
+  Alembic environment and `backup` all go through the handle. `backup` uses the
+  bundled `pg_dump`/`pg_restore` for the embedded server and for yours when
+  none is on `PATH`; `restore` passes `--no-owner --no-privileges` and drops
+  `uuid-ossp` entries from the restore list.
+- `status` and `config show` name the mode and the data directory.
+- Unit tests for the mode decision, URL conversion, handle pruning and the
+  backup tooling; an integration test that starts a scratch cluster, checks
+  encoding, extensions, tuning and schema head, and reuses the running server.
+
+Not done: Phase 3 (idle stop), the macOS and Windows checks (§9), and a test
+pack that starts an embedded cluster so integration suites can run without
+Docker.
+
 ## 8. Phase 0 spike results (2026-12-16, Linux x86_64)
 
 Run in this worktree on the development box (Python 3.13.11, 62 GB RAM). The
@@ -432,8 +460,11 @@ macOS and Windows checks in §7 were not run here and remain open.
 `uuid-ossp` matters only because `tools/dev-postgres/init.sql` creates it; no
 code or plugin calls a `uuid_generate_*` function (the schema uses `uuid7` from
 Python). A dump of the dev database carries the `CREATE EXTENSION "uuid-ossp"`
-statement, which fails harmlessly on `embedded-postgres`; `init.sql` should drop
-it.
+statement. `pg_restore` cannot run it on `embedded-postgres`, continues, and
+then exits 1 for the two ignored errors (§8.6), which `backup restore` would
+report as a failed restore. `backup restore` now drops the archive's
+`uuid-ossp` entries from its restore list, and `init.sql` no longer creates the
+extension.
 
 ### 8.2 Start, attach, and idle cost
 
@@ -470,8 +501,8 @@ embedded cluster: **185 passed, 29 failed, 5 deselected in 12.6 s.** Every
 failure is in `test_find_lemma.py` or `test_versification.py`, whose docstrings
 say they run "against the corpus it was built for" and assert, for example,
 that a Hebrew lemma occurs 422 times in 31 books. They fail on any empty
-database and say nothing about the server. They are re-run against the
-restored corpus in §8.6.
+database and say nothing about the server. Against the restored corpus (§8.6)
+all 39 pass.
 
 ### 8.5 Lifecycle behaviour
 
@@ -489,7 +520,50 @@ restored corpus in §8.6.
 server, so the provider would own the "is it already running" check itself via
 `info()`.
 
-<!-- RESTORE-RESULTS -->
+### 8.6 The real corpus on the embedded server
+
+`research-engine backup create` against the Docker server wrote a 6.8 GB
+custom-format archive of the 20 GB database in 778 s. The restore used the
+bundled `pg_restore` 18.6 with `-j 4`, `--no-owner --no-privileges`, and the
+server set to `maintenance_work_mem = 2GB`,
+`max_parallel_maintenance_workers = 4` (what migration 006 asks for when it
+builds the HNSW index itself).
+
+| | |
+|---|---|
+| Restore wall time | 1,025 s (17 min), index builds included |
+| Peak memory during restore, PSS over all server processes | 2.5 GB (the HNSW build with 2 GB of maintenance memory); 457 MB once it finished |
+| Database afterwards | 19 GB; `passage_embeddings_hnsw` 8,035 MB; 1,038,233 passages, embeddings and FTS rows, as at the source |
+| Errors | two, both `uuid-ossp` (§8.1); nothing else |
+| Idle after a restart, with the 19 GB corpus | 15 MB PSS |
+
+Query latency, measured with `psql` on the server's own socket, the query
+shaped exactly as `PGPassageRepo.find_passages` issues it (`SET hnsw.ef_search
+= 100`, `WHERE model = …`, `ORDER BY embedding <=> $vector LIMIT 10`,
+`EXPLAIN` confirming an index scan on `passage_embeddings_hnsw`), with
+`shared_buffers` at the 128 MB default:
+
+| | first query after a server restart | repeated |
+|---|---|---|
+| Vector search, two different query vectors | 19 ms, 14 ms | 3.5 to 4.8 ms |
+| Keyword search, `plainto_tsquery('english', …)` with `ts_rank_cd`, top 20 | 5.1 ms | 3.5 to 4.3 ms |
+
+"After a restart" empties PostgreSQL's own buffers but not the operating
+system's page cache, which on this 62 GB machine still held the index. The
+first query touched 2,834 index pages (23 MB); from a laptop SSD with nothing
+cached that is on the order of 100 ms, not seconds. The 8 GB index is never
+read whole: an HNSW search visits a few thousand of its million entries.
+
+A deliberately wrong version of the query, with the vector supplied through a
+CTE join instead of a literal, ran 7.6 to 8.1 s: the planner cannot use the
+index then and compares all 1,038,233 vectors. The production query does not
+have this shape, but it is the failure mode to recognise if a future query
+ever does.
+
+With `RE_DB_URL` pointed at the restored `corpus` database,
+`tests/integration/test_find_lemma.py` and `test_versification.py` pass, 39 of
+39, in 4.8 s.
+
 
 ## 9. Open questions
 

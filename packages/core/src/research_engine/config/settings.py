@@ -25,7 +25,15 @@ SECRET_FIELDS = frozenset(
 
 class Settings(BaseSettings):
     # Database
-    db_url: str = "postgresql+asyncpg://re_dev:re_dev_pass@localhost:5435/research_engine"
+    #: Connection URL of a PostgreSQL server you run yourself: the Docker
+    #: container under `tools/dev-postgres`, a box on your LAN or Tailscale
+    #: network, a managed instance. Unset, the engine runs its own PostgreSQL
+    #: from the `embedded-postgres` wheel, with its data under `RE_DB_DIR`.
+    #: Nothing else differs: same schema, migrations, extensions and plugins.
+    #: See `adapters/storage/postgres/server.py`.
+    db_url: str | None = None
+    #: Data directory of the embedded server. Unset means `RE_DATA_DIR/postgres`.
+    db_dir: Path | None = None
 
     # LLM
     llm_provider: Literal["anthropic", "openai_compatible"] = "anthropic"
@@ -186,6 +194,16 @@ class Settings(BaseSettings):
     @property
     def resolved_plugins_dir(self) -> Path:
         return self.plugins_dir or self.data_dir / "plugins"
+
+    @property
+    def resolved_db_dir(self) -> Path:
+        """Where the embedded PostgreSQL keeps its data."""
+        return self.db_dir or self.data_dir / "postgres"
+
+    @property
+    def database_is_embedded(self) -> bool:
+        """Whether the engine runs PostgreSQL itself rather than connecting to yours."""
+        return not self.db_url
 
     @property
     def resolved_works_dir(self) -> Path:
@@ -361,9 +379,10 @@ def check_deployment_config(settings: Settings, resolution: EnvFileResolution) -
 
     A deployed instance (one with `RE_MCP_PROFILE` or `RE_MCP_TOOLS` set) is
     one whose corpus other agents trust. Two silent fallbacks would attach it
-    to the wrong database without a word: the built-in development URL when
-    `RE_DB_URL` failed to load, and a `.env` that happened to sit above the
-    working directory. Each is a refusal here rather than a surprise later.
+    to the wrong database without a word: an empty embedded database of its
+    own when `RE_DB_URL` failed to load, and a `.env` that happened to sit
+    above the working directory. Each is a refusal here rather than a surprise
+    later.
 
     Raises:
         ConfigurationError: the service would run on a fallback.
@@ -381,8 +400,9 @@ def check_deployment_config(settings: Settings, resolution: EnvFileResolution) -
             f"working directory ({resolution.path}). Set {ENV_PREFIX}ENV_FILE to "
             f"the instance's env file so a development .env is never picked up."
         )
-    if settings.db_url == Settings.model_fields["db_url"].default:
+    if settings.database_is_embedded:
         raise ConfigurationError(
-            f"A deployed MCP profile is pointed at the built-in development "
-            f"database. Set {ENV_PREFIX}DB_URL in the instance's env file."
+            f"A deployed MCP profile has no {ENV_PREFIX}DB_URL and would start an "
+            f"empty embedded database of its own. Set {ENV_PREFIX}DB_URL in the "
+            f"instance's env file."
         )

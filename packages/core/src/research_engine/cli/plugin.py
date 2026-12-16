@@ -22,6 +22,7 @@ from research_engine.plugins.activation import (
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncEngine
 
+    from research_engine.adapters.storage.postgres.server import DatabaseHandle
     from research_engine.config import Settings
 
 plugin_app = typer.Typer(no_args_is_help=True)
@@ -86,6 +87,7 @@ class _Resources:
     """The database handle the plugin commands need, and nothing else."""
 
     engine: AsyncEngine
+    database: DatabaseHandle
 
     async def close(self) -> None:
         await self.engine.dispose()
@@ -104,12 +106,14 @@ async def _open() -> tuple[Settings, _Resources, PluginActivationManager]:
     from research_engine.adapters.storage.postgres.repositories.plugins import (
         PGPluginActivationRepo,
     )
+    from research_engine.adapters.storage.postgres.server import resolve_database
     from research_engine.config import load_settings
 
     settings = load_settings()
-    engine = await build_engine(settings.db_url)
+    database = await asyncio.to_thread(resolve_database, settings)
+    engine = await build_engine(database.url)
     manager = PluginActivationManager(PGPluginActivationRepo(engine))
-    return settings, _Resources(engine), manager
+    return settings, _Resources(engine, database), manager
 
 
 @plugin_app.command("list")
@@ -277,7 +281,7 @@ async def _migrate(plugin_id: str, *, yes: bool) -> None:
         _confirm(f"Run database migration for plugin '{plugin_id}'", yes=yes)
         result = await manager.migrate(
             plugin_id,
-            database_url=settings.db_url,
+            database_url=container.database.url,
             data_root=settings.data_dir / "plugin-data",
         )
         console.print_json(json.dumps(result, default=str))

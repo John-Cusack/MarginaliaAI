@@ -33,6 +33,8 @@ def _restore_structlog():
 
 
 async def test_plugin_commands_open_only_the_activation_store(monkeypatch) -> None:
+    # A named server: the embedded one would be started for real.
+    monkeypatch.setenv("RE_DB_URL", "postgresql+asyncpg://eng@db.example/corpus")
     engine = SimpleNamespace(dispose=AsyncMock())
     monkeypatch.setattr(
         "research_engine.adapters.storage.postgres.engine.build_engine",

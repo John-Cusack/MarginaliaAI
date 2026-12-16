@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+### PostgreSQL comes with the install
+
+- With `RE_DB_URL` unset, the engine runs its own PostgreSQL from the
+  `embedded-postgres` wheel (PostgreSQL 18 with `vector`, `pg_trgm` and
+  `ltree`) under `RE_DB_DIR`, default `~/.research-engine/postgres`. The first
+  command that needs the database creates the cluster and brings the schema to
+  the packaged head; every engine process on the machine shares the server,
+  which stops when the last one exits and idles at about 30 MB.
+  `pip install marginalia-ai` then `research-engine serve` is a complete
+  install. Design and measurements: `docs/design/embedded-database-backend.md`.
+- `RE_DB_URL` keeps its meaning and is now the one way to reach a server you
+  run: the Docker container under `tools/dev-postgres`, or one on another
+  machine. **Its development default is gone.** A checkout whose `.env` relied
+  on it must set `RE_DB_URL` now, or the next command starts an empty embedded
+  database instead of connecting to the Docker one. A deployed MCP profile
+  without `RE_DB_URL` is refused, as the development default was.
+- `research-engine status` and `research-engine config show` say which mode is
+  in use and where the data lives.
+- `backup create` and `backup restore` use the bundled `pg_dump` and
+  `pg_restore` for the embedded server, and for yours when none is on `PATH`.
+  `restore` passes `--no-owner --no-privileges`, so an archive from one server
+  restores into another, and skips the archive's `uuid-ossp` entries, which the
+  dev container created and nothing used; `tools/dev-postgres/init.sql` no
+  longer creates it.
+
 ### A reference server for agents, and safer deployed instances
 
 - `RE_MCP_PROFILE=reference` makes `serve` list and answer only the read-only

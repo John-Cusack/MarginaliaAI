@@ -173,7 +173,10 @@ def _cli_patch(manager, tmp_path):
         data_dir=tmp_path,
         db_url="postgresql+asyncpg://example",
     )
-    container = SimpleNamespace(close=AsyncMock())
+    container = SimpleNamespace(
+        close=AsyncMock(),
+        database=SimpleNamespace(url="postgresql+asyncpg://example"),
+    )
     return patch(
         "research_engine.cli.plugin._open",
         new=AsyncMock(return_value=(settings, container, manager)),

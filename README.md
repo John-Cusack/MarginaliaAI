@@ -33,23 +33,30 @@ Install the public distribution:
 
 ```bash
 python -m pip install marginalia-ai
-research-engine --help
+research-engine serve
 ```
 
-MarginaliaAI requires PostgreSQL 15 or newer with `vector`, `pg_trgm`, and
-`ltree`. Follow the
-[installed-package database setup](packages/core/README.md) to set
-`RE_DB_URL`, upgrade the schema, and configure an MCP client.
+That is the whole install. The engine runs its own PostgreSQL, with `vector`,
+`pg_trgm` and `ltree`, from a wheel it depends on; the first command that needs
+the database creates one under `~/.research-engine/postgres`, and the server
+stops when the last engine process exits. No Docker, nothing to set up first.
+To use a PostgreSQL you run yourself instead, whether a Docker container or a
+server on your LAN or Tailscale network, set `RE_DB_URL`; the
+[installed-package database notes](packages/core/README.md) cover both modes
+and how to configure an MCP client.
 
 From a source checkout (needs a Rust toolchain: `uv sync` compiles the
 `research_engine._native` extension, and rebuilds it when crates change):
 
 ```bash
 uv sync
-make db          # starts Postgres and waits until it accepts connections
+make db          # starts the Docker Postgres and waits until it accepts connections
 make migrate
 uv run research-engine serve
 ```
+
+`make db` is the development server; the checkout's `.env` must point
+`RE_DB_URL` at it, or the checkout too uses an embedded database of its own.
 
 The source workspace locks the three external public plugins in its default
 `plugins` dependency group; History remains an in-workspace package. `uv sync`
@@ -116,6 +123,11 @@ Create a `.env` file in the project root:
 RE_DB_URL=postgresql+asyncpg://re_dev:re_dev_pass@localhost:5435/research_engine
 RE_ANTHROPIC_API_KEY=sk-ant-...
 ```
+
+Leave `RE_DB_URL` out to run on the embedded PostgreSQL (`RE_DB_DIR` moves its
+data directory; the default is `~/.research-engine/postgres`). Set it to reach
+any PostgreSQL 15 or newer that has `vector`, `pg_trgm` and `ltree`: the Docker
+container above, or a server elsewhere on your network.
 
 All settings use the `RE_` prefix. See `packages/core/src/research_engine/config/settings.py` for the full list.
 

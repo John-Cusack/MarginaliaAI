@@ -76,7 +76,7 @@ async def _status():
         typer.echo(f"Entities:   {entity_count}")
         typer.echo(f"LLM model:  {settings.default_llm_model}")
         typer.echo(f"Embedding:  {settings.embedding_model}")
-        typer.echo(f"Database:   {_display_db_url(settings.db_url)}")
+        typer.echo(f"Database:   {container.database.describe()}")
 
         plugins = container.plugin_loader.loaded_plugins
         if plugins:

@@ -39,6 +39,17 @@ def show(
         )
     else:
         typer.echo(f"env file: {resolution.path}  ({resolution.reason})")
+    if settings.database_is_embedded:
+        typer.echo(
+            f"database: embedded PostgreSQL in {settings.resolved_db_dir}\n"
+            "          Set RE_DB_URL to use a server you run instead."
+        )
+    else:
+        from sqlalchemy.engine import make_url
+
+        typer.echo(
+            f"database: {make_url(settings.db_url).render_as_string(hide_password=True)}"
+        )
     typer.echo("")
 
     shown = [r for r in reports if all_settings or r.source != "default"]
