@@ -13,12 +13,12 @@ existing Postgres corpus keeps running unchanged?
   and a `FOR UPDATE SKIP LOCKED` job queue inside the academic-journal plugin.
   Replacing Postgres outright would cost all of that and force a migration of
   the existing corpus. Not recommended.
-- **The install problem is Docker, not Postgres.** Two pip-installable wheels
+- **The install problem is Docker, not Postgres.** Two pip-installable wheels, both exercised in §8,
   now ship Postgres 18 with pgvector for macOS (Intel and Apple Silicon),
   Windows and Linux, started as a child process by the app and stopped when
   the last app process exits: `embedded-postgres` (full contrib, so `pg_trgm`
   and `ltree` come along; alpha, one maintainer) and `pg0-embedded` (MIT,
-  company-backed, 21 releases in a year; contrib presence not yet verified).
+  company-backed, 21 releases in a year; contrib verified in the spike).
   Khoj, a comparable local-RAG project, shipped the same move in its 1.38.0
   release.
 - **Recommendation: add an "embedded" database mode that starts a bundled
@@ -205,8 +205,8 @@ one server through a PID refcount file; the last to exit stops it. This is the
 
 | Wheel | Postgres | pgvector | `pg_trgm`, `ltree` | Platforms | State, Dec 2026 | License |
 |---|---|---|---|---|---|---|
-| `embedded-postgres` 18.6.3 | 18.6 | 0.8.6 | yes, full contrib | macOS arm64 and x86_64 (11+), Linux x86_64 and aarch64, Windows x64; 11–18 MB | first release Sept 2026, commits Dec 2026, self-described alpha, one maintainer | Apache-2.0 |
-| `pg0-embedded` 0.18.1 | 18.7 | 0.8.5 | likely present, unverified | macOS arm64 (14+) and x86_64 (15+), Linux x86_64 and aarch64, Windows x64; 33–52 MB | 21 releases in 12 months, backed by vectorize.io | MIT |
+| `embedded-postgres` 18.6.3 | 18.6 | 0.8.6 | yes (verified §8.1; no `uuid-ossp`) | macOS arm64 and x86_64 (11+), Linux x86_64 and aarch64, Windows x64; 11–18 MB | first release Sept 2026, commits Dec 2026, self-described alpha, one maintainer | Apache-2.0 |
+| `pg0-embedded` 0.18.1 | 18.7 | 0.8.7 | yes (verified §8.1) | macOS arm64 (14+) and x86_64 (15+), Linux x86_64 and aarch64, Windows x64; 33–52 MB | 21 releases in 12 months, backed by vectorize.io | MIT |
 | `pgserver` 0.1.4 | 16.2 | shipped; one open issue reports `CREATE EXTENSION vector` failing | no | macOS, Linux x86_64, Windows; Python ≤3.12 | last commit June 2024, issues unanswered | Apache-2.0 |
 | `pgembed`, `pgbox`, `pgserver-search`, `postgresql-wheel` | various | partial | partial or none | partial | dead, single-release, or missing a required extension | various |
 | PGlite 0.6 with `py-pglite` | 19, WASM | yes | yes | anywhere Node.js 20+ is installed | single connection, test-oriented | Apache-2.0 |
@@ -223,9 +223,9 @@ URL that everything else already consumes.
    and one GitHub star. It is Apache-2.0 with a cibuildwheel pipeline, so
    vendoring or forking the build is realistic insurance. `pg0-embedded` is the
    better-maintained hedge, but its Python SDK has no refcounting (a second
-   `start()` raises, and leaving a `with` block stops the server), it extracts
-   binaries into a machine-wide `~/.pg0`, and whether `pg_trgm` and `ltree` are
-   in the build is unverified.
+   `start()` raises, and leaving a `with` block stops the server) and it
+   extracts binaries into a machine-wide `~/.pg0`. Its build does include
+   `pg_trgm` and `ltree` (§8.1).
 2. **Unsigned binaries.** How macOS Gatekeeper and Windows Defender treat
    Postgres binaries extracted from a wheel is unverified. This is the one risk
    that could sink the option and must be tested on fresh machines first.
@@ -415,7 +415,83 @@ GPU host's idle-exit. The first query after a restart is cold.
 Option B is several weeks plus the ongoing dual-dialect tax; Option C adds
 cross-store consistency on top of B.
 
-## 8. Open questions
+## 8. Phase 0 spike results (2026-12-16, Linux x86_64)
+
+Run in this worktree on the development box (Python 3.13.11, 62 GB RAM). The
+macOS and Windows checks in §7 were not run here and remain open.
+
+### 8.1 Install and contents
+
+| | `embedded-postgres` 18.6.3 | `pg0-embedded` 0.18.1 |
+|---|---|---|
+| Install | `uv pip install embedded-postgres`: three packages (plus `fasteners`, `platformdirs`) | one wheel carrying a single Rust `pg0` binary |
+| What lands on disk | 37 binaries including `initdb`, `pg_ctl`, `postgres`, `psql`, `pg_dump`, `pg_dumpall`, `pg_restore`; 99 libraries including `vector.so`, `pg_trgm.so`, `ltree.so`; 241 extension files | first start extracts Postgres 18.7 with the full client tool set (`pg_dump`, `pg_restore`, `psql`, `pg_upgrade`, …) into `~/.pg0/installation`; 132 MB including the test instance |
+| Extensions available | `vector` 0.8.6, `pg_trgm` 1.6, `ltree` 1.3, `btree_gist` 1.8; 43 in total. **No `uuid-ossp`** | `vector` 0.8.7, `pg_trgm` 1.6, `ltree` 1.3, `uuid-ossp` 1.1, `btree_gist` 1.8 (contrib confirmed, which the desk research could not) |
+| `CREATE EXTENSION vector, pg_trgm, ltree` | all succeed | all succeed |
+
+`uuid-ossp` matters only because `tools/dev-postgres/init.sql` creates it; no
+code or plugin calls a `uuid_generate_*` function (the schema uses `uuid7` from
+Python). A dump of the dev database carries the `CREATE EXTENSION "uuid-ossp"`
+statement, which fails harmlessly on `embedded-postgres`; `init.sql` should drop
+it.
+
+### 8.2 Start, attach, and idle cost
+
+| | `embedded-postgres` | `pg0-embedded` |
+|---|---|---|
+| Cold start (first run: `initdb` + start) | 0.46 s | 0.74 s (including binary extraction) |
+| Second process attaching to the running server | 0.00 s, same postmaster PID | `Pg0.start()` raises `Pg0AlreadyRunningError`; `info()` returns the URI in 0.03 s |
+| Connection | Unix socket in the data directory: `postgresql://postgres:@/postgres?host=<pgdata>`; `listen_addresses` empty | TCP `127.0.0.1:<auto port>`, user `postgres`, password `postgres` |
+| Data directory after `initdb` | 41 MB, data checksums on | under `~/.pg0/instances/<name>/data` by default; `--data-dir` and `-c key=value` are accepted |
+| Server defaults | `shared_buffers` 128 MB, `maintenance_work_mem` 64 MB, `work_mem` 4 MB, `max_connections` 100 | `shared_buffers` 256 MB, `maintenance_work_mem` 512 MB, `work_mem` 64 MB, `max_connections` 100 |
+| Idle memory, PSS summed over postmaster and helpers | 28.5 MB (postmaster 12 MB; io workers, checkpointer, bgwriter, walwriter, autovacuum and logical-replication launchers make up the rest) | 37 MB |
+
+For comparison the Docker dev container on this box sits at about 200 MiB RSS
+idle, with no Docker Desktop VM on Linux.
+
+### 8.3 The project's own migrations and both database-owning plugins
+
+- `RE_DB_URL` set in the environment overrides the worktree `.env`;
+  `research-engine config show` reports the source as `environment`.
+- `research-engine db upgrade` applied all packaged revisions (001 through 020
+  on `origin/main`) in **1.55 s** on `embedded-postgres` and **1.60 s** on
+  `pg0`. All five schemas, 36 tables, and the `passage_embeddings_hnsw`,
+  `passage_fts_ts_idx` and `document_nodes_path_gist` indexes exist afterwards.
+- `python -m logos.db.migrate upgrade --dsn …` (revision 1) and
+  `acad.db.migrate.upgrade(database_url=…)` (revisions 1 and 2) succeeded on
+  both servers, creating 8 and 9 tables. Both plugins accepted the Unix-socket
+  DSN after their usual `postgresql+asyncpg://` prefix strip, which answers the
+  question raised in §5.
+
+### 8.4 Integration suite against `embedded-postgres`
+
+`pytest tests/integration -m "not slow"` with `RE_DB_URL` pointing at the
+embedded cluster: **185 passed, 29 failed, 5 deselected in 12.6 s.** Every
+failure is in `test_find_lemma.py` or `test_versification.py`, whose docstrings
+say they run "against the corpus it was built for" and assert, for example,
+that a Hebrew lemma occurs 422 times in 31 books. They fail on any empty
+database and say nothing about the server. They are re-run against the
+restored corpus in §8.6.
+
+### 8.5 Lifecycle behaviour
+
+`embedded-postgres` with `cleanup_mode='stop'`:
+
+- Two processes hold handles; the first exits and the server stays up; the
+  last exits and the server stops. The MCP-server-plus-CLI case works as
+  designed.
+- A holder killed with `SIGKILL` leaves its PID in `.handle_pids.json`. A later
+  process that attaches and exits cleanly leaves the server running, and even
+  `cleanup_mode='delete'` is blocked by the stale entry. The leak predicted in
+  §4.1 is real; the provider must prune dead PIDs before counting handles.
+
+`pg0` has no handle count: a second `start()` is an error, `__exit__` stops the
+server, so the provider would own the "is it already running" check itself via
+`info()`.
+
+<!-- RESTORE-RESULTS -->
+
+## 9. Open questions
 
 1. Gatekeeper and Defender behaviour on unsigned binaries from a wheel. The
    only finding that could reverse the recommendation.
@@ -429,7 +505,7 @@ cross-store consistency on top of B.
 5. Whether the read-only `reference` MCP profile should ever point at an
    embedded cluster, or stays server-only.
 
-## 9. Sources
+## 10. Sources
 
 Fetched and checked on 2026-12-16 by the research sub-agents.
 
