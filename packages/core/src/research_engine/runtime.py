@@ -49,45 +49,65 @@ def configure_logging(settings: Settings) -> None:
 
 
 @contextmanager
-def reserved_stdout() -> Iterator[TextIO | None]:
-    """Keep the real stdout for the MCP protocol; everything else goes to stderr.
+def reserved_stdio() -> Iterator[tuple[TextIO | None, TextIO | None]]:
+    """Keep the real stdin and stdout for the MCP protocol, and nothing else.
 
-    Under ``serve`` stdout carries JSON-RPC, and any library may print. One
-    did: pymupdf announces a deprecation with a bare ``print`` during the
+    Output: any library may print, and under ``serve`` stdout carries
+    JSON-RPC. pymupdf announced a deprecation with a bare ``print`` during the
     first PDF, in the middle of the stream, where a strict client drops the
-    connection. Fixing that import fixes one line of one library; this takes
-    the pipe away from all of them. The file descriptor itself is redirected,
-    so native code and child processes are covered as well as ``print``.
+    connection. Everything but the protocol now goes to stderr.
 
-    Yields the stream the transport must write to, or None where stdout is not
-    a real file (under a test runner) and the transport's default will do.
+    Input: a thread waits on stdin for the next message the whole time. On
+    Windows every other operation on that pipe queues behind the waiting read,
+    even asking what kind of handle it is, which native libraries do as they
+    load. The first ``ingest_files`` loaded PyTorch and the server never
+    answered again. Everything but the protocol now finds an empty stdin. A
+    child process can no longer swallow the client's messages either.
+
+    The descriptors themselves are redirected, so native code and child
+    processes are covered as well as Python.
+
+    Yields the streams the transport must use, or a pair of None where these
+    are not real files (under a test runner) and its defaults will do.
     """
     try:
         sys.stdout.flush()
-        protocol_fd = os.dup(sys.stdout.fileno())
-        os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
+        stdin_fd, stdout_fd, stderr_fd = (
+            stream.fileno() for stream in (sys.stdin, sys.stdout, sys.stderr)
+        )
+        protocol_in, protocol_out = os.dup(stdin_fd), os.dup(stdout_fd)
+        nothing = os.open(os.devnull, os.O_RDONLY)
     except (OSError, ValueError, AttributeError):
-        yield None
+        yield None, None
         return
-    protocol = os.fdopen(protocol_fd, "w", encoding="utf-8")
+    os.dup2(nothing, stdin_fd)
+    os.close(nothing)
+    os.dup2(stderr_fd, stdout_fd)
+    incoming = os.fdopen(protocol_in, "r", encoding="utf-8", errors="replace")
+    outgoing = os.fdopen(protocol_out, "w", encoding="utf-8")
     try:
-        yield protocol
+        yield incoming, outgoing
     finally:
-        # The client may already have closed its end; that is how a session ends.
+        # stdin stays as it is: a thread may still be waiting on the original,
+        # and on Windows touching it here would hang the exit the same way.
+        # The client may already have closed its end of stdout; that is how a
+        # session ends.
         with contextlib.suppress(OSError):
             sys.stdout.flush()
-            os.dup2(protocol_fd, sys.stdout.fileno())
+            os.dup2(protocol_out, stdout_fd)
         with contextlib.suppress(OSError):
-            protocol.close()
+            outgoing.close()
 
 
 async def run_mcp_server(settings: Settings | None = None) -> None:
     """Start the MCP server."""
-    with reserved_stdout() as protocol:
-        await _run_mcp_server(settings, protocol)
+    with reserved_stdio() as (incoming, outgoing):
+        await _run_mcp_server(settings, incoming, outgoing)
 
 
-async def _run_mcp_server(settings: Settings | None, protocol: TextIO | None) -> None:
+async def _run_mcp_server(
+    settings: Settings | None, incoming: TextIO | None, outgoing: TextIO | None
+) -> None:
     settings = settings or load_settings()
     configure_logging(settings)
 
@@ -102,8 +122,10 @@ async def _run_mcp_server(settings: Settings | None, protocol: TextIO | None) ->
         )
         # MCP stdio transport
         from mcp.server.stdio import stdio_server
-        stdout = anyio.wrap_file(protocol) if protocol is not None else None
-        async with stdio_server(stdout=stdout) as (read_stream, write_stream):
+        async with stdio_server(
+            stdin=anyio.wrap_file(incoming) if incoming else None,
+            stdout=anyio.wrap_file(outgoing) if outgoing else None,
+        ) as (read_stream, write_stream):
             await server.run(read_stream, write_stream, server.create_initialization_options())
     finally:
         await container.close()

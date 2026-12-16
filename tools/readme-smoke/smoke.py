@@ -32,6 +32,10 @@ WINDOWS = os.name == "nt"
 INTEL_MAC = sys.platform == "darwin" and platform.machine() == "x86_64"
 QUOTE = "Fog signals were sounded by hand every ninety seconds"
 
+# Python imports this by name at startup. A hung server then shows where every
+# thread is, in the job's log, without anything installed to look inside it.
+STACKS = "import faulthandler; faulthandler.dump_traceback_later(200, exit=False)\n"
+
 MAKE_PDF = """
 import sys, pymupdf
 document = pymupdf.open()
@@ -81,7 +85,13 @@ class Server:
         self.next_id += 1
         self.send({"id": self.next_id, "method": method, "params": params})
         while True:
-            line = self.lines.get(timeout=timeout)
+            try:
+                line = self.lines.get(timeout=timeout)
+            except queue.Empty:
+                self.process.kill()
+                raise SystemExit(
+                    f"FAILED: no answer to {method} in {timeout:.0f} s; its threads are above"
+                ) from None
             if line is None:
                 raise SystemExit(f"FAILED: the server exited during {method}")
             try:
@@ -168,7 +178,9 @@ def main() -> None:
     folder = home / "Documents" / "Marginalia"
     check(folder.is_dir(), "config init made the folder for books")
     subprocess.run([str(python), "-c", MAKE_PDF, str(folder / "lighthouse.pdf"), QUOTE], check=True)
-    server = Server(entry, env)
+    (work / "stacks").mkdir()
+    (work / "stacks" / "sitecustomize.py").write_text(STACKS, encoding="utf-8")
+    server = Server(entry, {**env, "PYTHONPATH": str(work / "stacks")})
     client = {"name": "readme-smoke", "version": "1"}
     server.request(
         "initialize",

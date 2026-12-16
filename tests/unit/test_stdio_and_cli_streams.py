@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import threading
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -138,8 +139,8 @@ def test_while_serving_only_the_protocol_reaches_stdout() -> None:
     """
     code = """
 import os, subprocess, sys
-from research_engine.runtime import reserved_stdout
-with reserved_stdout() as protocol:
+from research_engine.runtime import reserved_stdio
+with reserved_stdio() as (_, protocol):
     print("from print")
     os.write(1, b"from native code\\n")
     subprocess.run([sys.executable, "-c", "print('from a child')"], check=True)
@@ -154,6 +155,54 @@ print("after")
     assert proc.stdout.splitlines() == ['{"jsonrpc": "2.0"}', "after"]
     for line in ("from print", "from native code", "from a child"):
         assert line in proc.stderr
+
+
+def test_while_serving_a_waiting_read_holds_nobody_else_up() -> None:
+    """The client's pipe belongs to the protocol; everyone else finds an empty stdin.
+
+    On Windows, `os.fstat(0)` waits for a read already pending on the same
+    pipe. Native libraries ask the same question as they load, so the first
+    tool call that loaded PyTorch hung the server for good. Elsewhere the
+    child process shows it: sharing the pipe, it would wait for the client,
+    and take the next message.
+    """
+    code = """
+import os, subprocess, sys, threading, time
+from research_engine.runtime import reserved_stdio
+with reserved_stdio() as (incoming, outgoing):
+    received = []
+    reader = threading.Thread(target=lambda: received.append(incoming.readline()))
+    reader.start()
+    time.sleep(1)
+    os.fstat(0)
+    subprocess.run([sys.executable, "-c", "import sys; sys.stdin.read()"], check=True)
+    outgoing.write("nobody waited\\n")
+    outgoing.flush()
+    reader.join()
+    outgoing.write(received[0])
+"""
+    proc = subprocess.Popen(
+        [sys.executable, "-c", code],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+    )
+    assert proc.stdin is not None
+    assert proc.stdout is not None
+    watchdog = threading.Timer(60, proc.kill)
+    watchdog.start()
+    try:
+        assert proc.stdout.readline() == "nobody waited\n"
+        proc.stdin.write("the client's message: עברית\n")
+        proc.stdin.flush()
+        assert proc.stdout.readline() == "the client's message: עברית\n"
+        assert proc.wait(timeout=60) == 0
+    finally:
+        watchdog.cancel()
+        proc.kill()
+        proc.stdin.close()
+        proc.stdout.close()
 
 
 def test_reading_a_pdf_prints_nothing(tmp_path, capfd) -> None:

@@ -102,6 +102,10 @@ jobs:
       - name: Start a fresh embedded cluster and migrate it
         run: uv run --no-sync pytest tests/integration/test_embedded_server.py -q -p no:cacheprovider
 
+      # Pipes behave differently on each system; these two can only fail there.
+      - name: Keep the MCP pipes for the protocol
+        run: uv run --no-sync pytest tests/unit/test_stdio_and_cli_streams.py -k while_serving -q -p no:cacheprovider
+
       # What a fresh install's first command does: start the server, create
       # the cluster, migrate it, report. Then the explicit stop.
       - name: The CLI against the embedded database

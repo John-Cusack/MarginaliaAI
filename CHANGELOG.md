@@ -11,11 +11,12 @@
   them, so `local-inference` adds nothing there; ingestion stores text for
   keyword search instead of refusing, and every message says why and how to use
   another computer for search by meaning.
-- While serving, only the MCP protocol can reach standard output. The file
-  descriptor is reserved at startup and everything else goes to standard error,
-  from Python, native code or a child process. A current pymupdf printed a
-  deprecation notice into the stream during the first PDF; the engine also no
-  longer uses the import that caused it.
+- While serving, only the MCP protocol can use standard input and output. The
+  file descriptors are reserved at startup; anything else that prints goes to
+  standard error, and anything else that reads finds nothing. A current pymupdf
+  printed a deprecation notice into the stream during the first PDF. On Windows
+  the server stopped answering for good at the first `ingest_files`, because
+  loading PyTorch waited on the pipe the server was already reading.
 - Install hints name a command that works on the installation in front of you.
   After `uv tool install` there is no pip to run, and naming only the new piece
   would remove the old ones, so the hint restates the whole install: extras,
