@@ -27,6 +27,7 @@ runner = CliRunner()
 COMMAND_GROUPS = [
     "backup",
     "config",
+    "db",
     "doctor",
     "embeddings",
     "extraction",

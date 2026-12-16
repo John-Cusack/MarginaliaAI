@@ -253,6 +253,23 @@ def live_handles(recorded: list[int], pid_exists: Callable[[int], bool]) -> list
     return [pid for pid in recorded if pid_exists(pid)]
 
 
+def holder_pids(data_dir: Path) -> list[int]:
+    """The engine processes holding the server on ``data_dir``, dead ones forgotten.
+
+    What `db stop` reports before it stops a server from under them: a running
+    `serve` (Claude Desktop's) loses its connection and must be restarted.
+    """
+    data_dir = data_dir.expanduser().resolve()
+    prune_dead_handles(data_dir)
+    path = data_dir / ".handle_pids.json"
+    if not path.exists():
+        return []
+    try:
+        return [int(pid) for pid in json.loads(path.read_text() or "[]")]
+    except (ValueError, OSError):
+        return []
+
+
 def _psql(bin_dir: Path, uri: str, sql: str) -> str:
     """Run one statement with the bundled `psql`; raise on any error."""
     proc = subprocess.run(

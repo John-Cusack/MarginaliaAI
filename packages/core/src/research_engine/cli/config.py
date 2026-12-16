@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import sys
 from datetime import date
+from pathlib import Path
 
 import typer
 
@@ -146,6 +147,112 @@ def _offer_models(*, interactive: bool) -> None:
 
 
 _SOURCE_ORDER = {"override": 0, "environment": 1, "env file": 2, "default": 3}
+
+
+@config_app.command("paths")
+def paths() -> None:
+    """Print where this installation keeps things, and how large they are.
+
+    Settings, database, models, the ingest folders, and the two Claude Desktop
+    files that refer to this server. Read it before moving or removing
+    anything: after `research-engine db stop`, these are all there is to
+    delete, and `backup create` first keeps the corpus.
+    """
+    from sqlalchemy.engine import make_url
+
+    from research_engine.adapters.inference.models import cached_size_bytes, format_bytes
+    from research_engine.cli.mcp_config import claude_desktop_config_path, claude_desktop_log_path
+    from research_engine.config.settings import Settings, find_env_file, user_env_file
+
+    resolution = find_env_file(warn=False)
+    settings = Settings(_env_file=resolution.path)  # type: ignore[arg-type]
+    rows: list[tuple[str, str, str]] = []
+
+    if resolution.path is not None:
+        rows.append(("settings", str(resolution.path), resolution.reason))
+    else:
+        rows.append(
+            ("settings", str(user_env_file()), "not written yet: research-engine config init")
+        )
+
+    if settings.database_is_embedded:
+        db_dir = settings.resolved_db_dir
+        if db_dir.exists():
+            note = f"embedded PostgreSQL, {format_bytes(_dir_size(db_dir))} on disk"
+        else:
+            note = "embedded PostgreSQL, created by the first command that needs it"
+        rows.append(("database", str(db_dir), note))
+    else:
+        shown = make_url(settings.db_url).render_as_string(hide_password=True)
+        rows.append(
+            ("database", shown, "a server you run (RE_DB_URL); none of it is on this computer")
+        )
+
+    rows.append(
+        (
+            "data directory",
+            str(settings.data_dir),
+            "settings, the embedded database and plugin state live under it",
+        )
+    )
+    for folder in settings.resolved_ingest_dirs:
+        state = (
+            "exists" if folder.is_dir() else "does not exist yet (config init creates the default)"
+        )
+        rows.append(("ingest folder", str(folder), state))
+
+    notes = []
+    for name in (settings.embedding_model, settings.reranker_model):
+        size = cached_size_bytes(name)
+        notes.append(f"{name} {format_bytes(size)}" if size else f"{name} not downloaded")
+    rows.append(("models", _models_cache_dir(), "; ".join(notes)))
+
+    rows.append(
+        (
+            "Claude Desktop",
+            str(claude_desktop_config_path()),
+            "its settings; `research-engine mcp-config --write` adds this server there",
+        )
+    )
+    rows.append(
+        (
+            "server log",
+            str(claude_desktop_log_path()),
+            "this server's output when Claude Desktop runs it (a terminal shows it directly)",
+        )
+    )
+
+    width = max(len(label) for label, _, _ in rows)
+    for label, where, note in rows:
+        typer.echo(f"{label.ljust(width)}  {where}")
+        typer.echo(f"{' ' * width}  {note}")
+
+
+def _dir_size(path: Path) -> int:
+    """Bytes under ``path``; unreadable entries count as nothing."""
+    total = 0
+    try:
+        with os.scandir(path) as entries:
+            for entry in entries:
+                try:
+                    if entry.is_dir(follow_symlinks=False):
+                        total += _dir_size(Path(entry.path))
+                    elif entry.is_file(follow_symlinks=False):
+                        total += entry.stat(follow_symlinks=False).st_size
+                except OSError:
+                    continue
+    except OSError:
+        return total
+    return total
+
+
+def _models_cache_dir() -> str:
+    """The Hugging Face cache the models download into, or why there is none."""
+    try:
+        from huggingface_hub.constants import HF_HUB_CACHE
+    except ImportError:
+        return "(no models can be downloaded: the local-inference extra is not installed)"
+    return str(HF_HUB_CACHE)
 
 
 @config_app.command("show")

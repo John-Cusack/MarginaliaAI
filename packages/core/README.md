@@ -144,10 +144,14 @@ first command that needs the database initialises a cluster under
 `~/.research-engine/postgres` (`RE_DB_DIR` moves it), brings its schema to the
 packaged head and starts the server. Every engine process on the machine shares
 that server, and it stops when the last one exits. Idle, it holds about 30 MB.
+`research-engine db stop` stops it now, for an uninstall or a move of its
+folder, and names any engine process that still holds it; `research-engine
+config paths` lists where the database, settings, models and logs are.
 
 ```bash
 research-engine serve      # nothing to set up first
 research-engine status     # reports "embedded PostgreSQL in …"
+research-engine db stop    # before deleting or moving ~/.research-engine/postgres
 ```
 
 To use a PostgreSQL you run yourself, set the async URL. Any PostgreSQL 15 or

@@ -35,3 +35,38 @@ def upgrade(
 def current() -> None:
     """Show the configured database's current schema revision."""
     command.current(migration_config(_target()), verbose=True)
+
+
+@database_app.command("stop")
+def stop() -> None:
+    """Stop the embedded PostgreSQL now.
+
+    It stops by itself when the last engine process exits; this is for before
+    an uninstall or a move of its folder, and for a server left running by a
+    process that was killed. A PostgreSQL you run yourself (RE_DB_URL) is not
+    touched.
+    """
+    from research_engine.adapters.storage.postgres.server import holder_pids, stop_embedded
+    from research_engine.config import load_settings
+
+    settings = load_settings()
+    if not settings.database_is_embedded:
+        typer.echo(
+            "RE_DB_URL is set, so this installation uses a PostgreSQL you run. "
+            "This command stops only the embedded server; stop yours the way you started it."
+        )
+        raise typer.Exit(code=1)
+
+    data_dir = settings.resolved_db_dir
+    holders = holder_pids(data_dir)
+    if holders:
+        pids = ", ".join(str(pid) for pid in holders)
+        typer.echo(
+            f"{len(holders)} engine process(es) still use it (pid {pids}) and will lose "
+            "their connection; if one is Claude Desktop's server, quit and reopen Claude "
+            "Desktop afterwards."
+        )
+    if stop_embedded(data_dir):
+        typer.echo(f"Stopped the embedded PostgreSQL in {data_dir}.")
+    else:
+        typer.echo(f"No embedded PostgreSQL is running in {data_dir}.")

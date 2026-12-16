@@ -100,6 +100,30 @@ def claude_desktop_config_path(
     return home / ".config" / "Claude" / "claude_desktop_config.json"
 
 
+def claude_desktop_log_path(
+    platform: str = sys.platform,
+    environ: Mapping[str, str] | None = None,
+    home: Path | None = None,
+) -> Path:
+    """Where Claude Desktop writes this server's stderr: ``mcp-server-<name>.log``.
+
+    The engine itself logs to stderr and keeps no file; under Claude Desktop
+    stderr is this file, named after the ``mcpServers`` key `mcp-config`
+    writes. The place to look when the server misbehaves and no terminal was
+    involved.
+    """
+    environ = os.environ if environ is None else environ
+    home = home or Path.home()
+    name = f"mcp-server-{SERVER_NAME}.log"
+    if platform == "darwin":
+        return home / "Library" / "Logs" / "Claude" / name
+    if platform.startswith("win"):
+        appdata = environ.get("APPDATA")
+        base = Path(appdata) if appdata else home / "AppData" / "Roaming"
+        return base / "Claude" / "logs" / name
+    return home / ".config" / "Claude" / "logs" / name
+
+
 def write_client_config(path: Path, entry: dict[str, Any]) -> Path | None:
     """Add or replace the server entry in a client config file; keep a backup.
 

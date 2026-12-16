@@ -86,6 +86,19 @@ you run yourself instead, whether a Docker container or a server on your LAN
 or Tailscale network, set `RE_DB_URL`; the
 [installed-package database notes](packages/core/README.md) cover both modes.
 
+**Platforms.** The database the install carries runs on macOS 11 or newer
+(Apple silicon and Intel), Windows 10 and 11 on x64, and Linux on x86_64 and
+aarch64 with glibc 2.27 or newer. On macOS and Linux it listens on a Unix
+socket and on no network port at all; on Windows it listens on 127.0.0.1
+only, so nothing is reachable from another computer. pip downloads the
+binaries, not a browser, so macOS does not quarantine them and Gatekeeper
+has nothing to ask; Windows SmartScreen likewise applies only to files a
+browser marked. The CI starts a fresh embedded database on all three systems
+on every change, but a first run on someone's own Mac or Windows PC has not
+been watched yet: if the first command stalls or a security prompt appears,
+`research-engine doctor` says what it sees, and `research-engine config
+paths` names the log to send.
+
 From a source checkout (needs a Rust toolchain: `uv sync` compiles the
 `research_engine._native` extension, and rebuilds it when crates change):
 
@@ -192,6 +205,42 @@ container above, or a server elsewhere on your network.
 came from. `RE_LOG_LEVEL` (`DEBUG`, `INFO`, `WARNING`) applies to every
 command. See `packages/core/src/research_engine/config/settings.py` for the
 full list.
+
+### Where things live
+
+`research-engine config paths` prints the list for this computer, with sizes.
+The defaults:
+
+| What | Where |
+|------|-------|
+| Settings | `~/.research-engine/.env` |
+| Database | `~/.research-engine/postgres` (`RE_DB_DIR` moves it) |
+| Models | the Hugging Face cache, `~/.cache/huggingface/hub` (`HF_HOME` moves it); about 4.6 GB for both |
+| Files for the assistant to add | `~/Documents/Marginalia` (`RE_INGEST_DIRS`) |
+| Claude Desktop's entry for the server | `claude_desktop_config.json`, under `~/Library/Application Support/Claude` on macOS and `%APPDATA%\Claude` on Windows |
+
+The engine writes its log to standard error and keeps no log file: a terminal
+shows it, and Claude Desktop writes it to `mcp-server-research-engine.log`,
+under `~/Library/Logs/Claude` on macOS and `%APPDATA%\Claude\logs` on
+Windows. That file is what to read, or send, when the server misbehaves and
+no terminal was involved; `RE_LOG_LEVEL=DEBUG` in the settings file makes it
+say more.
+
+### Uninstall
+
+```bash
+research-engine backup create corpus.dump   # only if the corpus is worth keeping
+research-engine db stop
+uv tool uninstall marginalia-ai              # or: pipx uninstall marginalia-ai
+```
+
+Then delete `~/.research-engine` (settings, database, plugin state), the two
+`models--BAAI--*` folders in the Hugging Face cache unless something else uses
+them, and the `research-engine` entry in Claude Desktop's config. The ingest
+folder is yours: the engine reads it and never changes it. `db stop` first
+matters because a running server holds files open; quit Claude Desktop before
+it, since its copy of the server is one of the processes that would lose the
+database.
 
 Offloading embedding and reranking to a GPU host — and keeping its card free
 unless bulk work is running — is covered in [docs/gpu-embed-host.md](docs/gpu-embed-host.md).

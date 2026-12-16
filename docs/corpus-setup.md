@@ -1,5 +1,11 @@
 # Setting up the Bible corpus
 
+> **For the maintainer.** This is the build of the reference Bible corpus
+> (WLC text, versification map, word index), run from a source checkout
+> against a PostgreSQL you administer. An installed engine needs none of it:
+> `research-engine ingest` and the assistant's `ingest_files` build a corpus
+> from your own files, and the embedded database comes up migrated by itself.
+
 `make db && make migrate` gives you an empty schema at head (`020`). Everything
 below fills it. None of it runs automatically, none of it is idempotent by
 accident, and the order is not arbitrary — later steps validate against rows

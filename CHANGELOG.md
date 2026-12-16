@@ -1,6 +1,26 @@
 # Changelog
 
-## Unreleased
+## 0.6.3 — unreleased
+
+### Stop it, find it, remove it
+
+- `research-engine db stop` stops the embedded PostgreSQL now, for an
+  uninstall or a move of its folder; it names the engine processes that still
+  hold the server, and leaves a server you run yourself alone.
+- `research-engine config paths` prints where this installation keeps things,
+  with sizes: the settings file, the database, the models in the Hugging Face
+  cache, the ingest folders, Claude Desktop's config and the log file Claude
+  Desktop writes this server's output to.
+- The README gains the platforms the database wheel runs on and what to
+  expect from macOS and Windows on first start, a table of where things
+  live, where the log is, and an uninstall section. The CI now starts a fresh
+  embedded database and migrates it on Linux, macOS and Windows on every
+  change.
+- Two runtime messages that named scripts of the source checkout
+  (`scripts/load_versification.py`, `scripts/backfill_words.py`) now point at
+  the maintainer's corpus setup instead. `docs/pypi-readiness.md` is marked as
+  the historical review it is, and `docs/corpus-setup.md` as the maintainer's
+  guide to the reference Bible corpus.
 
 ### The agent adds books, sees what is there, and is told what fixes what
 

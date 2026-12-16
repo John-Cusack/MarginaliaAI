@@ -425,6 +425,19 @@ run as a job: `ingest_files` returns `status: running` with a run id after
 path trade-off (§7) was taken as the review suggested: an allowlisted folder,
 not arbitrary paths; `config init` creates it and the instructions name it.
 
+Phase D, as far as it can go without the hardware: item 15 is done (the two
+runtime messages that named checkout scripts point at the corpus setup; the
+changelog's unreleased section is headed `0.6.3`; `docs/pypi-readiness.md`
+and `docs/corpus-setup.md` carry their banners; the README has the Python
+requirement, where the log is, and an uninstall section), item 16 is done
+(`db stop`, plus `config paths` so the uninstall section can say "delete
+these" in the user's own paths), and item 20 is half done: the README states
+the platforms the wheel ships for and how the server binds on each, and a CI
+job starts a fresh embedded cluster on Linux, macOS and Windows runners on
+every change. What CI cannot show is a first run on a person's own Mac or
+Windows PC, with its firewall and its security prompts; the README says so.
+The hosted embedding provider was not built, pending the decision in §7.
+
 Phase A, the install (items 1 to 4, 7, 14): after it, `pip install`,
 `research-engine mcp-config --write`, restart Claude Desktop, and the agent
 says hello and explains the corpus is empty. About three days.
