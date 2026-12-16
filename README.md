@@ -17,9 +17,9 @@ search the sources you trust, inspect the relevant text, and cite exact
 locations in the canonical document.
 
 > [!IMPORTANT]
-> **MarginaliaAI 0.6 is a developer preview.** It requires PostgreSQL 15 or
-> newer. Plugins are installed separately and must be explicitly audited and
-> enabled. Integrations such as Logos and YourCloudLibrary use accounts you are
+> **MarginaliaAI 0.6 is a developer preview.** It runs its own PostgreSQL
+> unless you point it at one of yours. Plugins are installed separately and
+> must be explicitly audited and enabled. Integrations such as Logos and YourCloudLibrary use accounts you are
 > authorized to access. MarginaliaAI does not redistribute licensed source
 > content.
 

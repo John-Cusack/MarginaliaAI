@@ -14,13 +14,14 @@ The `marginalia-ai` distribution includes the CLI, PostgreSQL schema and
 migrations, MCP server, remote inference clients, lightweight text ingestion,
 extraction, entity and event services, and plugin host.
 
-> **Developer preview:** MarginaliaAI requires PostgreSQL 15 or newer. Plugins
-> are installed separately and must be explicitly audited and enabled.
+> **Developer preview:** MarginaliaAI runs its own PostgreSQL unless `RE_DB_URL`
+> names one of yours. Plugins are installed separately and must be explicitly
+> audited and enabled.
 > Integrations use accounts you are authorized to access; MarginaliaAI does not
 > redistribute licensed source content.
 
-The base distribution does not install PostgreSQL, database extensions, local
-ML models, Docling, GPU drivers, or third-party plugins.
+The base distribution does not install local ML models, Docling, GPU drivers,
+or third-party plugins.
 
 ## Install
 
