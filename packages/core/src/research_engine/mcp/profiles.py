@@ -37,7 +37,37 @@ REFERENCE_TOOLS: frozenset[str] = frozenset({
     "citations",
 })
 
-PROFILES: dict[str, frozenset[str]] = {"reference": REFERENCE_TOOLS}
+#: One person's assistant: everything in `reference`, plus seeing what is in
+#: the corpus, adding files to it, and knowing which plugins are installed.
+#: Nothing that spends LLM money or edits the research workbench (claims,
+#: extraction, works). Pack tools pass through: the user enabled each plugin
+#: in a terminal, deliberately.
+ASSISTANT_TOOLS: frozenset[str] = REFERENCE_TOOLS | frozenset({
+    "list_documents",
+    "ingest_files",
+    "ingest_status",
+    "plugins_status",
+})
+
+PROFILES: dict[str, frozenset[str]] = {
+    "reference": REFERENCE_TOOLS,
+    "assistant": ASSISTANT_TOOLS,
+}
+
+#: Profiles whose allowlist names core tools only, and lets every pack tool
+#: through. `reference` is not one: a read-only corpus must not grow tools
+#: because a pack was installed beside it.
+PACKS_OPEN: frozenset[str] = frozenset({"assistant"})
+
+
+def packs_pass_through(settings: Settings | Any) -> bool:
+    """Whether pack tools are exposed regardless of the profile's allowlist.
+
+    An explicit `RE_MCP_TOOLS` closes that door again: a list is a list.
+    """
+    profile = getattr(settings, "mcp_profile", None)
+    explicit = getattr(settings, "resolved_mcp_tools", None)
+    return profile in PACKS_OPEN and explicit is None
 
 
 def resolve_tool_allowlist(settings: Settings | Any) -> frozenset[str] | None:

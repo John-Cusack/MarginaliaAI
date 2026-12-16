@@ -35,6 +35,9 @@ def _clean_env(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPat
     # The user-level file is the last resort of the lookup; a developer's own
     # ~/.research-engine/.env must not be what these tests find.
     monkeypatch.setenv(f"{ENV_PREFIX}DATA_DIR", str(tmp_path_factory.mktemp("data")))
+    # `config init` creates the ingest folder; not under the developer's ~/Documents.
+    inbox = tmp_path_factory.mktemp("inbox") / "Marginalia"
+    monkeypatch.setattr("research_engine.config.settings.default_ingest_dir", lambda: inbox)
 
 
 def _project(tmp_path: Path, env_body: str | None = None) -> Path:
@@ -339,6 +342,18 @@ class TestConfigInit:
         assert result.exit_code == 0, result.output
         assert "Search models not downloaded" in result.output
         assert "research-engine models pull" in result.output
+
+    def test_names_the_ingest_folder_and_the_assistant_profile(self, tmp_path: Path) -> None:
+        from research_engine.config.settings import default_ingest_dir, user_env_file
+
+        result = self._run()
+
+        assert result.exit_code == 0, result.output
+        body = user_env_file().read_text()
+        assert f"RE_INGEST_DIRS={default_ingest_dir()}" in body
+        assert "RE_MCP_PROFILE=assistant" in body
+        assert default_ingest_dir().is_dir()
+        assert "Files for the assistant to add go in" in result.output
 
     def test_a_database_url_is_written_when_given(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

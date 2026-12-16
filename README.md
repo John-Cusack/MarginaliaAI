@@ -40,10 +40,21 @@ research-engine mcp-config --write
 
 Then quit and reopen Claude Desktop. The `research-engine` server appears in
 its tools, and the agent is told what the corpus holds, which at this point is
-nothing; add material with `research-engine ingest <file-or-folder>`, and run
+nothing. To add books, drop them in `~/Documents/Marginalia` (the folder
+`config init` creates and names in `RE_INGEST_DIRS`) and ask the assistant to
+add them: its `ingest_files` tool reads from that folder and nowhere else,
+reports each file, and for a book returns within seconds while the vectors
+are computed, with `ingest_status` for progress. `research-engine ingest
+<file-or-folder>` does the same from a terminal, from anywhere. Run
 `research-engine doctor` whenever something seems off: it checks the
 installation (extras, settings file, database, models, speed) and names the
 command that fixes each finding.
+
+The settings file `config init` writes sets `RE_MCP_PROFILE=assistant`: the
+agent sees fifteen tools (search, read, cite, list and add documents, plugin
+status) plus any enabled plugin's, and every error it meets carries a `fix`
+line naming the command or setting that changes it. Unset the profile to
+expose the research workbench as well: claims, extraction and works.
 
 What the install line buys: `local-inference` runs search embedding and
 reranking on your own computer (it brings PyTorch, a large download);
@@ -154,7 +165,15 @@ engine uses the last one, which `research-engine config init` writes:
 
 ```env
 RE_ANTHROPIC_API_KEY=sk-ant-...
+RE_INGEST_DIRS=/Users/you/Documents/Marginalia
+RE_MCP_PROFILE=assistant
 ```
+
+`RE_INGEST_DIRS` lists the folders the agent's `ingest_files` tool may read
+from, separated by `:` on macOS and Linux and `;` on Windows; the terminal
+`ingest` command is not limited by it. `RE_MCP_PROFILE=assistant` is the
+layperson's tool set; `reference` is the read-only set for a served corpus and
+arms the deployment guard; unset exposes every tool.
 
 A source checkout keeps a `.env` in the project root instead, pointing at the
 development database:

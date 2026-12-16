@@ -101,18 +101,14 @@ async def check_install(
 
 def plugin_checks(report: InstallReport, statuses: list[Any]) -> None:
     """Append one line per installed plugin that is not running, with why."""
-    for status in statuses:
-        state = str(getattr(status, "state", "") or "")
-        if state == "enabled" or getattr(status, "discovered", None) is None:
-            continue
-        plugin_id = getattr(status, "plugin_id", "?")
-        reason = getattr(status, "reason", None) or f"state is {state or 'unknown'}"
+    from research_engine.plugins.activation import idle_plugins
+
+    for plugin in idle_plugins(statuses):
         report.add(
-            f"plugin {plugin_id}",
+            f"plugin {plugin.plugin_id}",
             "warn",
-            f"installed, not running: {reason}",
-            f"research-engine plugin audit {plugin_id}, then "
-            f"research-engine plugin enable {plugin_id}; restart the server",
+            f"installed, not running: {plugin.reason}",
+            plugin.fix,
         )
 
 

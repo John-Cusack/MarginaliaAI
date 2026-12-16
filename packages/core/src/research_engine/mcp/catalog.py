@@ -32,18 +32,26 @@ class ToolCatalog:
         self._pack_handlers: dict[str, Any] = {}
         self._listeners: list[Any] = []
         self._allowed: frozenset[str] | None = None
+        self._packs_open = False
         self.changed_version = 0
 
-    def restrict(self, allowed: frozenset[str] | None) -> None:
+    def restrict(
+        self, allowed: frozenset[str] | None, *, packs_open: bool = False
+    ) -> None:
         """Expose only *allowed* names, core and pack alike; None lifts it.
 
         Applied at read time rather than when slices are set, so a pack
         installed later is held to the same list without anyone remembering.
+        ``packs_open`` lets every pack tool through the list (the `assistant`
+        profile): the list then governs core tools alone.
         """
         self._allowed = allowed
+        self._packs_open = packs_open
 
     def allows(self, name: str) -> bool:
-        return self._allowed is None or name in self._allowed
+        if self._allowed is None or name in self._allowed:
+            return True
+        return self._packs_open and name in self._pack_handlers
 
     def set_core(
         self, defs: list[types.Tool], handlers: dict[str, Any]

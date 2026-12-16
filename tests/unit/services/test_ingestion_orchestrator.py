@@ -325,8 +325,10 @@ class TestRunSummary:
                 "now; run `research-engine embeddings backfill` once embedding works.",
             }
         ]
-        # Progress was reported as files were found and as they finished.
-        assert seen[0]["total"] == 1
+        # The run id is reported before any file, then progress as files are
+        # found and as they finish.
+        assert seen[0]["run_id"] and seen[0]["total"] == 0
+        assert seen[1]["total"] == 1
         assert seen[-1]["ok"] + seen[-1]["failed"] == 2
 
     def test_the_failure_list_is_capped(self) -> None:

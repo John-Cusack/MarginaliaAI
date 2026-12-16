@@ -207,6 +207,19 @@ For Claude Code, `research-engine mcp-config --client claude-code` prints the
 instructions: what the corpus is, that it may be empty, how errors are
 reported and how material is added.
 
+With `RE_MCP_PROFILE=assistant` (what `config init` writes) the agent sees
+fifteen core tools and every enabled plugin's: `find_passages`,
+`get_passage_context`, `similar_to`, `list_documents`, `get_document` (metadata
+and outline; passages on request), `get_document_outline`, `read_node`,
+`locate_passage`, `list_available_filters`, `corpus_stats`, `verify_quote`,
+`citations`, `ingest_files`, `ingest_status` and `plugins_status`.
+`ingest_files` takes paths under `RE_INGEST_DIRS` only, refuses others with the
+folder to use, and for a long run returns `status: running` with a run id that
+`ingest_status` follows; a parsed book is keyword-searchable before its vectors
+exist. Every error envelope is `{"error": {code, message, details, fix}}`,
+`fix` being the one command or setting that changes it. Unset the profile for
+the full surface, or set `reference` for a read-only served corpus.
+
 No checkout or repository working directory is required. `research-engine --help` and
 `research-engine config --help` describe the installed command surface.
 

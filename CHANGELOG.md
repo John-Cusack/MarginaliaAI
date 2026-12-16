@@ -2,6 +2,44 @@
 
 ## Unreleased
 
+### The agent adds books, sees what is there, and is told what fixes what
+
+- `ingest_files` adds files by path over MCP, from the folders `RE_INGEST_DIRS`
+  names (default `~/Documents/Marginalia`, created by `config init`) and
+  nowhere else: a path outside, or a symlink out, is refused with the folder
+  to use. Files whose format needs an extra are reported with the install
+  line instead of failing one by one. The run starts in the server and the
+  call waits up to `wait_seconds` (25 by default); a run still going returns
+  `status: running`, a run id and `next`, the sentence to tell the user.
+  `ingest_status` follows a run by id, live or from `ingestion_runs`, and
+  lists recent runs without one. Every file gets a line: `added`,
+  `already_in_corpus`, `failed` with its reason and fix, or `unsupported`.
+- `list_documents` pages through the corpus (title, type, language, source,
+  author, when added, passage count) with a title/filename substring filter;
+  `get_document` now returns metadata, passage count and the outline by
+  default, and the passages or full text only on request. `plugins_status`
+  lists installed plugins with state, version, whether this server loaded
+  them, and for an idle one the terminal command that enables it.
+- Every error envelope may carry `fix`: the one command or setting that
+  changes it, from a central map (`mcp/remedies.py`): the install line for a
+  missing extra, `models pull` for a missing model, the host command for a
+  sleeping GPU host, the settings file for a configuration error, the
+  approval commands for a plugin permission. `unknown_tool` names the profile
+  in force and the installed plugins that are not running. The
+  `PermissionDenied` text now says how approval works (`plugin enable`
+  approves the manifest) instead of pointing at a `plugin.yaml` section.
+- A new `assistant` profile (`RE_MCP_PROFILE=assistant`, written by `config
+  init`): the eleven `reference` tools plus `list_documents`, `ingest_files`,
+  `ingest_status` and `plugins_status`, with every enabled plugin's tools
+  passing through. It runs on the embedded database; only `reference` and an
+  explicit tool list arm the deployment guard.
+- `serve` logs one warning per installed plugin that is not running, with the
+  reason and the command; an empty `plugin list` names the published plugins
+  and how to install one; the doctor, the server log, `plugins_status` and
+  the unknown-tool hint share one source for those remedies.
+- The server instructions describe the ingest folders, the discovery tools,
+  the `fix` field and the profile in force.
+
 ### The models explain themselves, and fit a laptop
 
 - A search never downloads a model. Until `BAAI/bge-m3` is on disk, hybrid

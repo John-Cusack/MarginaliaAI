@@ -135,6 +135,12 @@ class Settings(BaseSettings):
     # Ingestion
     ingest_concurrency: int = 4
     embedding_batch_size: int = 32
+    #: Folders the MCP tool `ingest_files` may read from, separated by the
+    #: platform's path separator (`:` on macOS and Linux, `;` on Windows).
+    #: Unset means one folder, ~/Documents/Marginalia. The terminal command
+    #: `research-engine ingest` is not bound by this: the agent is, so that a
+    #: prompt-injected "add ~/.ssh" reads nothing. The vault is refused either way.
+    ingest_dirs: str | None = None
     #: Accelerator for the single-process Docling path (small documents). The
     #: parallel path always runs on CPU — forked workers cannot share VRAM
     #: usefully. This was declared and never read for as long as it existed; the
@@ -192,7 +198,11 @@ class Settings(BaseSettings):
     #: not only in its env file: a profile that lives only in a missing or
     #: moved `RE_ENV_FILE` never loads, so the guard never sees it and the
     #: server would start with every tool on the development database.
-    mcp_profile: Literal["reference"] | None = None
+    #: `assistant` is the layperson's server: search, read, cite and add files,
+    #: plus any enabled plugin's tools, on the embedded database if that is what
+    #: there is. It is a laptop's own server, not a deployed one, so the guard
+    #: above does not apply to it.
+    mcp_profile: Literal["reference", "assistant"] | None = None
     #: Comma-separated tool names the MCP server may expose. With a profile set
     #: it can only narrow that profile, never widen it. Unset means no list.
     mcp_tools: str | None = None
@@ -243,13 +253,35 @@ class Settings(BaseSettings):
 
     @property
     def restricts_mcp_surface(self) -> bool:
-        """Whether this is a deployed service rather than a development shell."""
-        return self.mcp_profile is not None or self.resolved_mcp_tools is not None
+        """Whether this is a deployed service rather than a development shell.
+
+        The `reference` profile and an explicit tool list are deployments:
+        a corpus other agents trust. The `assistant` profile is one person's
+        own server and runs wherever they installed it.
+        """
+        return self.mcp_profile == "reference" or self.resolved_mcp_tools is not None
+
+    @property
+    def resolved_ingest_dirs(self) -> list[Path]:
+        """The folders `ingest_files` may read from; never empty."""
+        if self.ingest_dirs is None or not self.ingest_dirs.strip():
+            return [default_ingest_dir()]
+        dirs = [
+            Path(part.strip()).expanduser()
+            for part in self.ingest_dirs.split(os.pathsep)
+            if part.strip()
+        ]
+        return dirs or [default_ingest_dir()]
 
     @property
     def resolved_inference_base_url(self) -> str | None:
         """The GPU host address, honouring the deprecated embedding-only name."""
         return self.inference_base_url or self.embedding_base_url or None
+
+
+def default_ingest_dir() -> Path:
+    """Where a person drops books for the assistant to add: visible, not hidden."""
+    return Path.home() / "Documents" / "Marginalia"
 
 
 @dataclass(frozen=True)

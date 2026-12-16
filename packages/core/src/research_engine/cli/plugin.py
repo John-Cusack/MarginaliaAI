@@ -30,6 +30,11 @@ console = Console()
 _RESTART_NOTICE = "[yellow]Restart the MCP server for this change to take effect.[/yellow]"
 
 
+#: The plugin distributions this project publishes, by id (the README's
+#: "Published Plugins" table).
+KNOWN_PLUGIN_IDS = ("history", "logos", "academic-journal", "yourcloudlibrary")
+
+
 def _installation_help(plugin_id: str) -> str:
     distribution = f"marginalia-ai-plugin-{plugin_id}"
     return (
@@ -129,6 +134,12 @@ async def _list() -> None:
         statuses = await manager.inventory(persist=True)
         if not statuses:
             console.print("No plugin distributions or activation records found.")
+            console.print(
+                "Plugins written for MarginaliaAI: " + ", ".join(KNOWN_PLUGIN_IDS) + ".\n"
+                "Install one with `python -m pip install marginalia-ai-plugin-<id>` "
+                "(pipx: `pipx inject marginalia-ai marginalia-ai-plugin-<id>`), then "
+                "`research-engine plugin enable <id>`."
+            )
             return
         table = Table(title="Plugins")
         table.add_column("Plugin")

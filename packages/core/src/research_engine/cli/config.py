@@ -30,6 +30,17 @@ _TEMPLATE = """\
 # RE_EMBEDDING_PROVIDER=local_bge
 # RE_RERANKER_PROVIDER=local_bge
 
+# The folder the assistant may add files from, through its ingest_files tool.
+# Drop books there and ask for them to be added. Several folders are separated
+# by ":" on macOS and Linux and by ";" on Windows. The terminal command
+# `research-engine ingest` is not limited to it.
+RE_INGEST_DIRS={ingest_dir}
+
+# Which tools the assistant sees. `assistant` is search, read, cite and add
+# files, 15 tools plus any enabled plugin's. Leave it unset for every tool,
+# including the research workbench (claims, extraction, works).
+RE_MCP_PROFILE=assistant
+
 # Log detail: DEBUG, INFO or WARNING.
 # RE_LOG_LEVEL=INFO
 """
@@ -68,8 +79,12 @@ def init(
             show_default=False,
         ).strip()
 
+    from research_engine.config.settings import default_ingest_dir
+
+    ingest_dir = default_ingest_dir()
     body = _TEMPLATE.format(
         today=date.today().isoformat(),
+        ingest_dir=ingest_dir,
         api_key_line=f"RE_ANTHROPIC_API_KEY={api_key}" if api_key else "# RE_ANTHROPIC_API_KEY=",
         db_url_line=f"RE_DB_URL={db_url}"
         if db_url
@@ -84,6 +99,13 @@ def init(
     typer.echo(f"Wrote {target}")
     if not api_key:
         typer.echo("No API key set; search and reading work without one.")
+    try:
+        ingest_dir.mkdir(parents=True, exist_ok=True)
+        typer.echo(f"Files for the assistant to add go in {ingest_dir}")
+    except OSError as exc:
+        typer.echo(
+            f"Could not create {ingest_dir} ({exc}); set RE_INGEST_DIRS to a folder that exists."
+        )
 
     _offer_models(interactive=sys.stdin.isatty() and sys.stdout.isatty())
 

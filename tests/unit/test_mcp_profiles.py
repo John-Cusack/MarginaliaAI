@@ -16,7 +16,12 @@ import pytest
 from research_engine.config.settings import Settings
 from research_engine.mcp import dispatch
 from research_engine.mcp.dispatch import dispatch_tool, register_core_tools
-from research_engine.mcp.profiles import REFERENCE_TOOLS, resolve_tool_allowlist
+from research_engine.mcp.profiles import (
+    ASSISTANT_TOOLS,
+    REFERENCE_TOOLS,
+    packs_pass_through,
+    resolve_tool_allowlist,
+)
 from research_engine.mcp.tools import ingest_execute
 
 pytestmark = pytest.mark.unit
@@ -144,3 +149,51 @@ async def test_ingest_execute_cannot_trampoline_past_the_profile() -> None:
     [entry] = result["results"]
     assert entry["status"] == "failed"
     assert "not exposed" in entry["error"]
+
+
+# --- the assistant profile: one person's server ------------------------------
+
+
+def test_every_assistant_tool_is_a_core_tool() -> None:
+    assert set(dispatch._CORE_TOOL_MAP) >= ASSISTANT_TOOLS  # noqa: SLF001
+    assert ASSISTANT_TOOLS > REFERENCE_TOOLS
+
+
+def test_assistant_profile_adds_discovery_and_ingest_and_nothing_that_spends() -> None:
+    for name in ("list_documents", "ingest_files", "ingest_status", "plugins_status"):
+        assert name in ASSISTANT_TOOLS
+    for name in ("extract", "ingest_execute", "work_publish", "upsert_entity", "claim_upsert"):
+        assert name not in ASSISTANT_TOOLS
+
+
+async def test_assistant_profile_lets_pack_tools_through() -> None:
+    """The user enabled each plugin in a terminal; the profile must not hide it."""
+    server, _ = _wire(Settings(mcp_profile="assistant"), {"test_pack.tool": _pack_tool})
+    assert await _listed(server) == ASSISTANT_TOOLS | {"test_pack.tool"}
+    [msg] = await server.call_fn("test_pack.tool", {})
+    assert json.loads(msg["text"]) == {"ok": True}
+
+
+async def test_reference_profile_still_hides_pack_tools() -> None:
+    server, _ = _wire(Settings(mcp_profile="reference"), {"test_pack.tool": _pack_tool})
+    assert "test_pack.tool" not in await _listed(server)
+    assert not packs_pass_through(Settings(mcp_profile="reference"))
+
+
+def test_an_explicit_tool_list_closes_the_pack_door_again() -> None:
+    assert packs_pass_through(Settings(mcp_profile="assistant"))
+    assert not packs_pass_through(Settings(mcp_profile="assistant", mcp_tools="find_passages"))
+
+
+def test_the_assistant_profile_is_not_a_deployment() -> None:
+    """It runs on the embedded database; only `reference` arms the guard."""
+    assert not Settings(mcp_profile="assistant").restricts_mcp_surface
+    assert Settings(mcp_profile="reference").restricts_mcp_surface
+
+
+async def test_an_unknown_tool_names_the_profile() -> None:
+    server, _ = _wire(Settings(mcp_profile="assistant"))
+    [msg] = await server.call_fn("work_publish", {})
+    error = json.loads(msg["text"])["error"]
+    assert error["code"] == "unknown_tool"
+    assert "`assistant` profile" in error["message"]

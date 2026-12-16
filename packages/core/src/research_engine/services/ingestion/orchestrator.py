@@ -156,6 +156,11 @@ class IngestionOrchestrator:
             if on_progress is not None:
                 on_progress(stats)
 
+        # The caller learns the run id before any file is touched, so a job
+        # started by a tool call can be followed by id from its first second.
+        stats["run_id"] = str(run.id)
+        report()
+
         tasks = []
         async for source_path in self._discover(paths):
             stats["total"] += 1
@@ -172,7 +177,7 @@ class IngestionOrchestrator:
             await asyncio.gather(*tasks, return_exceptions=True)
 
         status = "ok" if stats["failed"] == 0 else "partial" if stats["ok"] > 0 else "failed"
-        summary = {k: v for k, v in stats.items() if k != "failures"}
+        summary = {k: v for k, v in stats.items() if k not in ("failures", "run_id")}
         await self._ingestion_runs.complete_run(run.id, status, summary)
         logger.info("ingestion_complete", run_id=str(run.id), **summary)
         return stats

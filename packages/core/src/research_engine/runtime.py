@@ -5,11 +5,14 @@ from __future__ import annotations
 import asyncio
 import logging
 import sys
+from typing import Any
 
 import structlog
 
 from research_engine.composition import build_container
 from research_engine.config import Settings, load_settings
+
+logger = structlog.get_logger()
 
 
 def configure_logging(settings: Settings) -> None:
@@ -48,6 +51,7 @@ async def run_mcp_server(settings: Settings | None = None) -> None:
 
     container = await build_container(settings)
     try:
+        await _warn_idle_plugins(container)
         server = build_mcp_server(
             container, instructions=await server_instructions(container)
         )
@@ -57,6 +61,29 @@ async def run_mcp_server(settings: Settings | None = None) -> None:
             await server.run(read_stream, write_stream, server.create_initialization_options())
     finally:
         await container.close()
+
+
+async def _warn_idle_plugins(container: Any) -> None:
+    """One warning per installed plugin that is not serving tools, with the command.
+
+    The loader logs what it loads; what it leaves out was silent, and "the
+    plugin's tools are missing" is the first thing a person notices.
+    """
+    from research_engine.plugins.activation import idle_plugins_for
+
+    try:
+        idle = await idle_plugins_for(container)
+    except Exception as exc:  # noqa: BLE001 - a startup note must not stop the server
+        logger.debug("plugin_inventory_failed", error=str(exc))
+        return
+    for plugin in idle:
+        logger.warning(
+            "plugin_installed_not_running",
+            plugin=plugin.plugin_id,
+            state=plugin.state,
+            reason=plugin.reason,
+            fix=plugin.fix,
+        )
 
 
 def main() -> None:

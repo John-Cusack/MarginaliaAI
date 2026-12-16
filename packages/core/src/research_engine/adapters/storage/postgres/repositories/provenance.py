@@ -210,6 +210,24 @@ class PGIngestionRunRepo:
             )
             return await self._get_item_by_id(conn, item_id)  # type: ignore[return-value]
 
+    async def get_run(self, run_id: UUID) -> IngestionRun | None:
+        async with self._engine.connect() as conn:
+            return await self._get_run_by_id(conn, run_id)
+
+    async def recent_runs(self, limit: int = 10) -> list[IngestionRun]:
+        stmt = ingestion_runs.select().order_by(ingestion_runs.c.started_at.desc()).limit(limit)
+        async with self._engine.connect() as conn:
+            return [self._run_to_domain(row) for row in await conn.execute(stmt)]
+
+    async def list_items(self, run_id: UUID) -> list[IngestionItem]:
+        stmt = (
+            ingestion_items.select()
+            .where(ingestion_items.c.run_id == run_id)
+            .order_by(ingestion_items.c.created_at, ingestion_items.c.id)
+        )
+        async with self._engine.connect() as conn:
+            return [self._item_to_domain(row) for row in await conn.execute(stmt)]
+
     async def _get_run_by_id(self, conn: Any, run_id: UUID) -> IngestionRun | None:
         row = (
             await conn.execute(

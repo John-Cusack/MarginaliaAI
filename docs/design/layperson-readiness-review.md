@@ -412,6 +412,19 @@ physical cores). Search results gained `notes` explaining each `degraded`
 marker. The smaller-reranker trade-off (§7) is untouched: the CPU default is
 "skip and say so", not a different model.
 
+Phase C is implemented on the same branch: items 5 (`ingest_files`, bounded
+to `RE_INGEST_DIRS`, default `~/Documents/Marginalia`, with per-file results
+and the missing-extra line per file), 12 (`fix` in the error envelope from
+`mcp/remedies.py`; the `PermissionDenied` text corrected), 13
+(`list_documents`, `get_document` metadata-and-outline by default,
+`plugins_status`), 17 (one serve-time warning per idle plugin; an empty
+`plugin list` names the published plugins), 18 (the `assistant` profile,
+fifteen core tools plus packs, allowed on the embedded database) and 19 (the
+run as a job: `ingest_files` returns `status: running` with a run id after
+`wait_seconds`, `ingest_status` reads the live job or `ingestion_runs`). The
+path trade-off (§7) was taken as the review suggested: an allowlisted folder,
+not arbitrary paths; `config init` creates it and the instructions name it.
+
 Phase A, the install (items 1 to 4, 7, 14): after it, `pip install`,
 `research-engine mcp-config --write`, restart Claude Desktop, and the agent
 says hello and explains the corpus is empty. About three days.
