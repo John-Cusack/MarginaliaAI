@@ -128,3 +128,45 @@ def test_the_debug_line_from_loading_settings_is_not_printed_by_default() -> Non
 
     assert "too_quiet_to_hear" not in proc.stderr
     assert "loud_enough" in proc.stderr
+
+
+def test_while_serving_only_the_protocol_reaches_stdout() -> None:
+    """Whatever a library prints, from Python, native code or a child, goes to stderr.
+
+    pymupdf printed a deprecation notice from `import fitz` while the first PDF
+    was being added, and it landed between two JSON-RPC messages.
+    """
+    code = """
+import os, subprocess, sys
+from research_engine.runtime import reserved_stdout
+with reserved_stdout() as protocol:
+    print("from print")
+    os.write(1, b"from native code\\n")
+    subprocess.run([sys.executable, "-c", "print('from a child')"], check=True)
+    protocol.write('{"jsonrpc": "2.0"}\\n')
+    protocol.flush()
+print("after")
+"""
+    proc = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, timeout=120, check=True
+    )
+
+    assert proc.stdout.splitlines() == ['{"jsonrpc": "2.0"}', "after"]
+    for line in ("from print", "from native code", "from a child"):
+        assert line in proc.stderr
+
+
+def test_reading_a_pdf_prints_nothing(tmp_path, capfd) -> None:
+    pymupdf = pytest.importorskip("pymupdf")
+    from research_engine.modules.pdf_text import PDFTextModule
+
+    path = tmp_path / "a.pdf"
+    with pymupdf.open() as document:
+        document.new_page().insert_text((72, 72), "The lamp was trimmed at dusk.")
+        document.save(path)
+    capfd.readouterr()
+
+    text, _title, _metadata = PDFTextModule._extract(path)  # noqa: SLF001
+
+    assert "trimmed at dusk" in text
+    assert capfd.readouterr().out == ""

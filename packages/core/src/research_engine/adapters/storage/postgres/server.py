@@ -53,8 +53,8 @@ EMBEDDED_TUNING = {
 
 INSTALL_HINT = (
     "No RE_DB_URL is set, so the engine would run its own PostgreSQL, but the "
-    "`embedded-postgres` package is not installed. Install it "
-    "(`pip install embedded-postgres`) or set RE_DB_URL to a server you run."
+    "`embedded-postgres` package it depends on is missing. Reinstall "
+    "marginalia-ai, or set RE_DB_URL to a server you run."
 )
 
 

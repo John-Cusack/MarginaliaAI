@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any, Literal
 import structlog
 
 from research_engine.adapters.inference import models
+from research_engine.installation import extra_fix, pytorch_available
 from research_engine.modules.requirements import (
     DOCUMENT_AI,
     DOCUMENTS_EPUB,
@@ -135,7 +136,7 @@ def _extras(report: InstallReport, settings: Settings) -> None:
             "extra local-inference",
             "warn",
             "not installed: searches answer from keyword matching only, and ingest cannot embed",
-            'pip install "marginalia-ai[local-inference]"',
+            extra_fix("local-inference"),
         )
     else:
         report.add("extra local-inference", "ok", "not installed; inference is remote")
@@ -248,6 +249,8 @@ async def _inference(report: InstallReport, settings: Settings, *, time_embed: b
         return
 
     installed = find_spec("sentence_transformers") is not None
+    if not installed and not pytorch_available():
+        return  # the extras line has said why, and no download would help
     device = models.accelerator() if installed else None
     if installed:
         report.add(

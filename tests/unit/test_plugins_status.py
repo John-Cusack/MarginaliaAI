@@ -89,7 +89,7 @@ class TestTool:
         monkeypatch.setattr(activation.PluginActivationManager, "inventory", fake_inventory)
         result = await plugins_status.handler(SimpleNamespace(plugin_activations=object()))
         assert result["plugins"] == []
-        assert "pip install marginalia-ai-plugin-<id>" in result["note"]
+        assert 'pip install "marginalia-ai-plugin-<id>"' in result["note"]
 
     @pytest.mark.asyncio
     async def test_without_a_store_it_is_an_error_envelope(self) -> None:

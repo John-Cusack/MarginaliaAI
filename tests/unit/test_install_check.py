@@ -49,7 +49,9 @@ class TestStaticChecks:
         checks = _by_name(report)
         assert checks["extra local-inference"].status == "warn"
         assert "keyword matching only" in checks["extra local-inference"].detail
-        assert checks["extra local-inference"].fix == 'pip install "marginalia-ai[local-inference]"'
+        assert checks["extra local-inference"].fix == (
+            'python -m pip install "marginalia-ai[local-inference]"'
+        )
         assert checks["extra documents"].status == "warn"
 
     def test_remote_inference_does_not_need_the_extra(self, monkeypatch) -> None:

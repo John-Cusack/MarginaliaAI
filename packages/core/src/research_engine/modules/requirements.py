@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from importlib.util import find_spec
 from typing import TYPE_CHECKING
 
+from research_engine.installation import extra_fix
+
 if TYPE_CHECKING:
     from collections.abc import Iterable
     from pathlib import Path
@@ -28,7 +30,8 @@ class Requirement:
 
     @property
     def install_line(self) -> str:
-        return f'pip install "marginalia-ai[{self.extra}]"'
+        """The command that installs it here, or why this computer has none."""
+        return extra_fix(self.extra)
 
 
 DOCUMENTS_PDF = Requirement("documents", ("pymupdf", "fitz"))
@@ -83,5 +86,7 @@ def describe_missing(missing: dict[str, Requirement]) -> list[str]:
     lines = []
     for extra, suffixes in by_extra.items():
         requirement = next(r for r in missing.values() if r.extra == extra)
-        lines.append(f"{', '.join(suffixes)} files need {requirement.install_line}")
+        lines.append(
+            f"{', '.join(suffixes)} files need the {extra} extra: {requirement.install_line}"
+        )
     return lines

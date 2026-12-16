@@ -29,16 +29,39 @@ each plugin's `plugin.yaml`, and the migrations themselves.
 
 ## Quick Start
 
-You need Python 3.11 or newer. Install the engine as a command-line tool in
-its own environment, write its settings file, and connect Claude Desktop:
+You need about 10 GB of free disk space and the
+[Claude desktop app](https://claude.ai/download). Everything below is typed
+into a terminal: Terminal on macOS and Linux, PowerShell on Windows.
+
+**1. Install uv**, a small program that installs Python tools. It fetches
+Python too, so you do not need Python first. On macOS and Linux:
 
 ```bash
-uv tool install "marginalia-ai[local-inference,documents]"   # or: pipx install "marginalia-ai[local-inference,documents]"
+curl -LsSf https://astral.sh/uv/install.sh | sh
+```
+
+On Windows:
+
+```powershell
+powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+```
+
+Close the terminal and open a new one, so that it finds `uv`.
+
+**2. Install the engine**, write its settings file, and connect Claude Desktop.
+These are the same on every system:
+
+```bash
+uv tool install --python 3.13 "marginalia-ai[local-inference,documents]"
 research-engine config init
 research-engine mcp-config --write
 ```
 
-Then quit and reopen Claude Desktop. The `research-engine` server appears in
+If `research-engine` is not found, run `uv tool update-shell` and open a new
+terminal. `config init` offers to download the two search models; say yes, or
+run `research-engine models pull` later.
+
+**3. Quit and reopen Claude Desktop.** The `research-engine` server appears in
 its tools, and the agent is told what the corpus holds, which at this point is
 nothing. To add books, drop them in `~/Documents/Marginalia` (the folder
 `config init` creates and names in `RE_INGEST_DIRS`) and ask the assistant to
@@ -57,7 +80,8 @@ line naming the command or setting that changes it. Unset the profile to
 expose the research workbench as well: claims, extraction and works.
 
 What the install line buys: `local-inference` runs search embedding and
-reranking on your own computer (it brings PyTorch, a large download);
+reranking on your own computer (it brings PyTorch, a large download, and a
+larger one on Linux, where it includes GPU support);
 `documents` parses PDF, EPUB and HTML. The two models, about 4.6 GB together,
 are downloaded once: `config init` offers to fetch them, `research-engine
 models pull` does it later, and the first ingest does it unasked, with a log
@@ -86,16 +110,21 @@ you run yourself instead, whether a Docker container or a server on your LAN
 or Tailscale network, set `RE_DB_URL`; the
 [installed-package database notes](packages/core/README.md) cover both modes.
 
-**Platforms.** The database the install carries runs on macOS 11 or newer
-(Apple silicon and Intel), Windows 10 and 11 on x64, and Linux on x86_64 and
-aarch64 with glibc 2.27 or newer. On macOS and Linux it listens on a Unix
+**Platforms.** Everything runs on Macs with Apple silicon, Windows 10 and 11 on
+x64, and Linux on x86_64 and aarch64 with glibc 2.28 or newer, with Python 3.11
+to 3.14. Macs with an Intel processor install with the same commands but search
+by keyword only, because PyTorch is no longer built for them; point
+`RE_INFERENCE_BASE_URL` at another computer running `research-engine
+embed-server`, with `RE_EMBEDDING_PROVIDER=remote_api`, for search by meaning.
+
+On macOS and Linux it listens on a Unix
 socket and on no network port at all; on Windows it listens on 127.0.0.1
 only, so nothing is reachable from another computer. pip downloads the
 binaries, not a browser, so macOS does not quarantine them and Gatekeeper
 has nothing to ask; Windows SmartScreen likewise applies only to files a
-browser marked. The CI starts a fresh embedded database on all three systems
-on every change, but a first run on someone's own Mac or Windows PC has not
-been watched yet: if the first command stalls or a security prompt appears,
+browser marked. The CI follows the install steps above on all of these systems
+on every change, up to searching a PDF, but a first run on someone's own Mac
+or Windows PC has not been watched yet: if the first command stalls or a security prompt appears,
 `research-engine doctor` says what it sees, and `research-engine config
 paths` names the log to send.
 
@@ -270,7 +299,26 @@ Kindle is intentionally not published on PyPI. Do not infer that
 `marginalia-ai-plugin-kindle` exists from architecture documents or old local
 installations.
 
-Install any subset, or all four:
+Install any subset, or all four, the way you installed the engine. For a
+plugin you do not have yet, `research-engine plugin audit history` (or another
+plugin ID) prints the exact command for your installation.
+
+With `uv`, as in the Quick Start, install the engine again with the plugins
+beside it. Name everything you want to keep, because the command replaces the
+whole set. `--with-executables-from` is `--with` for a plugin that has login
+commands of its own. On Windows, quit Claude Desktop first, since a running
+server cannot be replaced:
+
+```bash
+uv tool install --python 3.13 "marginalia-ai[local-inference,documents]" --with marginalia-ai-plugin-history --with marginalia-ai-plugin-academic-journal --with-executables-from "marginalia-ai-plugin-logos[auth]" --with-executables-from marginalia-ai-plugin-yourcloudlibrary
+```
+
+Logos sign-in and YourCloudLibrary use Playwright, and wheels never download a
+browser. Fetch one with `"$(uv tool dir)/marginalia-ai/bin/python" -m playwright
+install chromium`, or on Windows in PowerShell
+`& "$(uv tool dir)\marginalia-ai\Scripts\python.exe" -m playwright install chromium`.
+
+In an environment you manage with pip:
 
 ```bash
 python -m pip install \
@@ -278,8 +326,6 @@ python -m pip install \
   "marginalia-ai-plugin-logos[auth]" \
   marginalia-ai-plugin-academic-journal \
   marginalia-ai-plugin-yourcloudlibrary
-
-# Logos sign-in and YourCloudLibrary use Playwright. Wheels never download a browser.
 python -m playwright install chromium
 ```
 
@@ -335,7 +381,7 @@ entry points include `logos.search`, `logos.get_entry`,
 Upgrades require approval of the new version and manifest hash:
 
 ```bash
-python -m pip install --upgrade marginalia-ai-plugin-history
+uv tool upgrade marginalia-ai      # the engine and its plugins; or: python -m pip install --upgrade marginalia-ai-plugin-history
 research-engine plugin approve-upgrade history
 ```
 
@@ -344,7 +390,7 @@ until explicitly forgotten or deleted:
 
 ```bash
 research-engine plugin disable history
-python -m pip uninstall marginalia-ai-plugin-history
+python -m pip uninstall marginalia-ai-plugin-history   # with uv: the `uv tool install` line again, without it
 research-engine plugin list        # reports the retained audit row as missing
 research-engine plugin forget history
 ```

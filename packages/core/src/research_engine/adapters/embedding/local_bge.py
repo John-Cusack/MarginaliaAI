@@ -32,6 +32,7 @@ class LocalBGEEmbedding:
     def _ensure_model(self) -> SentenceTransformer:
         if self._model is None:
             models.apply_thread_defaults()
+            models.prevent_duplicate_download()
             self._model = SentenceTransformer(self._model_name)
         return self._model
 

@@ -242,3 +242,40 @@ class TestLazyLocal:
         )
 
         backends.ensure_bulk_ready()  # no network, no error
+
+
+class TestIntelMac:
+    """No PyTorch, ever: distinct from an extra nobody installed yet."""
+
+    @pytest.fixture
+    def intel(self, monkeypatch):
+        import sys
+
+        from research_engine.adapters.inference import routing
+
+        monkeypatch.setattr(routing, "pytorch_available", lambda: False)
+        monkeypatch.setitem(sys.modules, "sentence_transformers", None)
+        for name in ("embedding", "reranker"):
+            monkeypatch.delitem(
+                sys.modules, f"research_engine.adapters.{name}.local_bge", raising=False
+            )
+
+    async def test_embedding_is_unsupported_rather_than_unavailable(self, intel) -> None:
+        from research_engine.config.settings import Settings
+        from research_engine.domain.errors import EmbeddingUnsupported
+
+        backends = build_inference(Settings(_env_file=None, embedding_provider="local_bge"))
+
+        with pytest.raises(EmbeddingUnsupported, match="Intel"):
+            backends.ensure_bulk_ready()
+        # A search catches the parent class, so it degrades to keywords as before.
+        with pytest.raises(EmbeddingUnavailable, match="RE_INFERENCE_BASE_URL"):
+            await backends.query_embedding.embed("mishpat")
+
+    async def test_reranking_says_why_and_how_to_silence_it(self, intel) -> None:
+        from research_engine.config.settings import Settings
+
+        backends = build_inference(Settings(_env_file=None, reranker_provider="local_bge"))
+
+        with pytest.raises(RerankUnavailable, match="RE_RERANKER_PROVIDER=none"):
+            await backends.reranker.rerank("q", [], ["text"], 1)

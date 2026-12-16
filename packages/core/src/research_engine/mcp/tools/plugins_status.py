@@ -6,6 +6,7 @@ from typing import Any
 
 import structlog
 
+from research_engine.installation import plugin_command
 from research_engine.mcp.errors import envelope, failed
 
 logger = structlog.get_logger()
@@ -66,7 +67,7 @@ async def handler(container: Any) -> dict[str, Any]:
         if not plugins:
             result["note"] = (
                 "No plugin is installed. Plugins are installed in a terminal with "
-                "`pip install marginalia-ai-plugin-<id>`, then enabled with "
+                f"`{plugin_command('<id>')}`, then enabled with "
                 "`research-engine plugin enable <id>`."
             )
         return result

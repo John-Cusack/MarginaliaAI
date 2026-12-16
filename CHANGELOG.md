@@ -2,6 +2,34 @@
 
 ## 0.6.3 — unreleased
 
+### The README's install works as written, wherever it is followed
+
+- The install resolves on Python 3.14: the limit on `lxml` excluded every
+  release with a prebuilt 3.14 wheel, and `uv` picks 3.14 on a computer that
+  has no Python.
+- Macs with an Intel processor can install. PyTorch is no longer built for
+  them, so `local-inference` adds nothing there; ingestion stores text for
+  keyword search instead of refusing, and every message says why and how to use
+  another computer for search by meaning.
+- While serving, only the MCP protocol can reach standard output. The file
+  descriptor is reserved at startup and everything else goes to standard error,
+  from Python, native code or a child process. A current pymupdf printed a
+  deprecation notice into the stream during the first PDF; the engine also no
+  longer uses the import that caused it.
+- Install hints name a command that works on the installation in front of you.
+  After `uv tool install` there is no pip to run, and naming only the new piece
+  would remove the old ones, so the hint restates the whole install: extras,
+  plugins, version pin and Python. pipx and pip installs get theirs.
+- The embedding model is downloaded once. transformers fetched a second copy
+  in another format in the background, 2.3 GB that nothing read. A cache that
+  already holds both keeps them; they are harmless.
+- The Quick Start starts from a computer with nothing installed: how to get
+  `uv` on each system, how much disk it takes, and what to do when the command
+  is not found. Plugin instructions cover `uv`.
+- CI follows those steps on Linux (x86_64 and ARM), macOS (Apple silicon and
+  Intel) and Windows with the dependencies PyPI serves that day, up to
+  searching a PDF and verifying a quotation through the MCP server.
+
 ### Stop it, find it, remove it
 
 - `research-engine db stop` stops the embedded PostgreSQL now, for an

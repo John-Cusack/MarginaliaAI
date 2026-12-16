@@ -231,7 +231,6 @@ def test_unknown_plugin_prints_pip_and_pipx_commands(tmp_path) -> None:
 
     assert result.exit_code == 1
     assert "python -m pip install marginalia-ai-plugin-kindle" in result.stdout
-    assert "pipx inject marginalia-ai marginalia-ai-plugin-kindle" in result.stdout
 
 
 def test_cli_has_lifecycle_commands_not_package_manager_commands() -> None:

@@ -45,7 +45,7 @@ jobs:
       # check run. CodeRabbit reads failed checks back into its review, and an
       # annotation names the file and line where a log line would only say it.
       - name: Lint
-        run: uv run ruff check --output-format=github packages/ tests/
+        run: uv run ruff check --output-format=github packages/ tests/ tools/
 
       - name: Unit tests
         run: uv run pytest tests/unit -q
@@ -111,6 +111,44 @@ jobs:
           uv run --no-sync research-engine status
           uv run --no-sync research-engine config paths
           uv run --no-sync research-engine db stop
+
+  # The README's Quick Start, followed as written: the wheel installed with
+  # `uv tool install` against whatever PyPI serves today, not the lock file.
+  # That difference is the point. A dependency limit that left Python 3.14
+  # without an XML parser, a PDF library printing into the MCP stream, and an
+  # install that could not resolve on Intel Macs were all invisible to a suite
+  # running locked versions on one platform.
+  readme:
+    name: readme install (${{ matrix.os }}, Python ${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel, windows-latest]
+        python: ["3.13"]
+        include:
+          - { os: ubuntu-latest, python: "3.14" }
+          - { os: windows-latest, python: "3.14" }
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+        with:
+          enable-cache: true
+
+      - name: Build the wheel
+        run: uv build packages/core --wheel -o dist
+
+      - name: Follow the README
+        shell: bash
+        env:
+          PYTHON_VERSION: ${{ matrix.python }}
+        run: uv run --no-project --python 3.12 python tools/readme-smoke/smoke.py dist/*.whl --python "$PYTHON_VERSION" --work "$RUNNER_TEMP/smoke"
 
   rust:
     name: rust extension

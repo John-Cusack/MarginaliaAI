@@ -50,8 +50,8 @@ def test_the_description_groups_suffixes_by_extra(monkeypatch) -> None:
     lines = requirements.describe_missing(missing)
 
     assert lines == [
-        '.docx files need pip install "marginalia-ai[document-ai]"',
-        '.epub, .pdf files need pip install "marginalia-ai[documents]"',
+        '.docx files need the document-ai extra: python -m pip install "marginalia-ai[document-ai]"',
+        '.epub, .pdf files need the documents extra: python -m pip install "marginalia-ai[documents]"',
     ]
 
 

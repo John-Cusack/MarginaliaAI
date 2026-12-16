@@ -13,6 +13,7 @@ from research_engine.adapters.storage.postgres.engine import transaction
 from research_engine.domain.documents import DocumentDraft
 from research_engine.domain.errors import (
     EmbeddingUnavailable,
+    EmbeddingUnsupported,
     IngestionError,
     IngestRefused,
     describe_exception,
@@ -317,7 +318,11 @@ class IngestionOrchestrator:
             for i in range(0, len(texts), self._embedding_batch_size):
                 batch_texts = texts[i : i + self._embedding_batch_size]
                 batch_ids = passage_ids[i : i + self._embedding_batch_size]
-                embeddings = await self._embedding.embed_batch(batch_texts)
+                try:
+                    embeddings = await self._embedding.embed_batch(batch_texts)
+                except EmbeddingUnsupported as exc:
+                    logger.info("stored_text_only", title=title, detail=str(exc))
+                    break
                 await self._passages.store_embeddings(
                     tx,
                     batch_ids,
@@ -432,13 +437,23 @@ class IngestionOrchestrator:
         size = self._embedding_batch_size
         for index in range(0, len(texts), size):
             batch_started = time.monotonic()
-            await embed_and_store(
-                self._embedding,
-                passage_ids[index : index + size],
-                texts[index : index + size],
-                store,
-                outcome,
-            )
+            try:
+                await embed_and_store(
+                    self._embedding,
+                    passage_ids[index : index + size],
+                    texts[index : index + size],
+                    store,
+                    outcome,
+                )
+            except EmbeddingUnsupported as exc:
+                logger.info(
+                    "stored_text_only",
+                    document_id=str(document_id),
+                    title=title,
+                    passages=len(texts),
+                    detail=str(exc),
+                )
+                return len(texts)
             if index == size and len(texts) > 3 * size:
                 # Honest about the wait, from the second batch's pace: the
                 # first one also paid for loading the model.

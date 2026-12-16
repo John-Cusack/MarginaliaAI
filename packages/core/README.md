@@ -25,11 +25,12 @@ or third-party plugins.
 
 ## Install
 
-Python 3.11 or newer. The recommended install runs search on your own
-computer and reads the common document formats:
+Python 3.11 to 3.14. The recommended install runs search on your own computer
+and reads the common document formats. [uv](https://docs.astral.sh/uv/getting-started/installation/)
+fetches Python itself if it is missing:
 
 ```bash
-uv tool install "marginalia-ai[local-inference,documents]"
+uv tool install --python 3.13 "marginalia-ai[local-inference,documents]"
 # or: pipx install "marginalia-ai[local-inference,documents]"
 # or, into an environment you manage:
 python -m pip install "marginalia-ai[local-inference,documents]"
@@ -73,7 +74,9 @@ Rust toolchain. `RE_RUST_BACKEND=python` forces the pure-Python path.
 Optional features are independently installable:
 
 - `marginalia-ai[openai]` — OpenAI-compatible LLM adapter;
-- `marginalia-ai[local-inference]` — sentence-transformers embedding and reranking;
+- `marginalia-ai[local-inference]` — sentence-transformers embedding and reranking
+  (adds nothing on Macs with an Intel processor, which PyTorch no longer supports;
+  those search by keyword, or through `RE_EMBEDDING_PROVIDER=remote_api`);
 - `marginalia-ai[documents]` — PDF text, EPUB, HTML, and TEI parsers;
 - `marginalia-ai[document-ai]` — Docling layout/OCR and office/image conversion;
 - `marginalia-ai[embed-server]` — FastAPI/Uvicorn plus its local inference runtime.
@@ -94,7 +97,10 @@ Plugins are separate distributions installed into the same environment as
 | [`marginalia-ai-plugin-academic-journal`](https://pypi.org/project/marginalia-ai-plugin-academic-journal/) `0.2.1` | `academic-journal` | Scholarly discovery, acquisition, search, and citation graphs |
 | [`marginalia-ai-plugin-yourcloudlibrary`](https://pypi.org/project/marginalia-ai-plugin-yourcloudlibrary/) `0.3.0` | `yourcloudlibrary` | Library catalog search and borrowed-book ingestion |
 
-Kindle is not published on PyPI. Install any subset, or all published plugins:
+Kindle is not published on PyPI. Install any subset, or all published plugins.
+`research-engine plugin audit history` prints the command for your installation; after
+`uv tool install` it is another `uv tool install` with `--with`, since that
+environment has no pip. In an environment you manage with pip:
 
 ```bash
 python -m pip install \

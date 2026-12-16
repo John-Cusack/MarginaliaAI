@@ -15,16 +15,22 @@ from typing import TYPE_CHECKING
 import typer
 
 from research_engine.adapters.inference import models
+from research_engine.installation import NO_LOCAL_INFERENCE, extra_fix, pytorch_available
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
 models_app = typer.Typer(no_args_is_help=True)
 
-INSTALL_HINT = (
-    "Local inference is not installed, so there is nothing to download. "
-    'Install it with: pip install "marginalia-ai[local-inference]"'
-)
+
+def install_hint() -> str:
+    """Why there is nothing to download, and what would change that."""
+    if not pytorch_available():
+        return f"There is nothing to download: {NO_LOCAL_INFERENCE}."
+    return (
+        "Local inference is not installed, so there is nothing to download. "
+        f"Install it with: {extra_fix('local-inference')}"
+    )
 
 
 def local_targets(settings) -> list[tuple[str, models.ModelKind]]:
@@ -51,7 +57,7 @@ def pull_models(
 ) -> bool:
     """Fetch whichever local models are missing. False when nothing could be fetched."""
     if not local_inference_installed():
-        echo(INSTALL_HINT)
+        echo(install_hint())
         return False
     wanted = {"embedding": embedding, "reranker": reranker}
     targets = [(name, kind) for name, kind in local_targets(settings) if wanted[kind]]
@@ -83,11 +89,7 @@ def status(
     installed = local_inference_installed()
     typer.echo(
         "local inference: "
-        + (
-            "installed"
-            if installed
-            else 'not installed (pip install "marginalia-ai[local-inference]")'
-        )
+        + ("installed" if installed else f"not installed ({extra_fix('local-inference')})")
     )
     targets = local_targets(settings)
     if not targets:

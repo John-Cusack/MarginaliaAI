@@ -281,3 +281,39 @@ async def test_an_embedding_outage_leaves_the_document_and_says_so(counting_serv
     # The document transaction had already committed when the outage struck.
     assert RecordingTx.opened >= 1
     assert len(counting_service._docs.rows) == 1  # noqa: SLF001
+
+
+class NoEmbeddingHere(FakeEmbedding):
+    async def embed_batch(self, texts: list[str]) -> list[list[float]]:
+        from research_engine.domain.errors import EmbeddingUnsupported
+
+        raise EmbeddingUnsupported("PyTorch is not available for this Mac")
+
+
+@pytest.mark.parametrize("counting_service", [NoEmbeddingHere()], indirect=True)
+async def test_a_computer_that_can_never_embed_still_gets_a_corpus(counting_service) -> None:
+    """An Intel Mac has nothing to wait for: the text is stored and counted, not failed."""
+    drafts = [passage("one"), passage("two"), passage("three")]
+
+    _doc, saved, duplicate, gaps = await counting_service._store_file_document(  # noqa: SLF001
+        draft=document("/a.pdf", b"a"),
+        metadata={},
+        full_text="one two three",
+        module=SimpleNamespace(id="test", version="1"),
+        passage_drafts=drafts,
+        title="Article",
+        language="en",
+    )
+
+    assert not duplicate
+    assert len(saved) == 3
+    assert gaps == 3
+
+
+@pytest.mark.parametrize("counting_service", [NoEmbeddingHere()], indirect=True)
+async def test_a_plugin_document_is_stored_there_too(counting_service) -> None:
+    result = await counting_service.ingest_drafts(
+        "Genesis", "logos_book", [passage("Genesis text")], source="x", full_text="Genesis text"
+    )
+
+    assert result["passage_count"] == 1

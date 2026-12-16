@@ -54,6 +54,7 @@ class LocalBGEReranker:
     def _ensure_model(self) -> CrossEncoder:
         if self._model is None:
             models.apply_thread_defaults()
+            models.prevent_duplicate_download()
             self._model = CrossEncoder(self._model_name)
         return self._model
 

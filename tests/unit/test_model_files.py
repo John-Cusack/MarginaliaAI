@@ -237,3 +237,38 @@ class TestPullCommand:
         lines: list[str] = []
         assert models_cli.pull_models(settings, echo=lines.append) is True
         assert "nothing to download" in lines[0]
+
+
+class TestOneCopyOfEachModel:
+    """transformers fetches a converted second copy of bge-m3 unless told not to."""
+
+    def test_pulling_turns_the_second_download_off_first(self, monkeypatch) -> None:
+        import os
+        import sys
+
+        monkeypatch.delenv("DISABLE_SAFETENSORS_CONVERSION", raising=False)
+        seen: list[str | None] = []
+        fake = SimpleNamespace(
+            SentenceTransformer=lambda *_a, **_k: seen.append(
+                os.environ.get("DISABLE_SAFETENSORS_CONVERSION")
+            )
+        )
+        monkeypatch.setitem(sys.modules, "sentence_transformers", fake)
+
+        models.pull_model("BAAI/bge-m3", "embedding")
+
+        assert seen == ["true"]
+
+    def test_an_operators_own_setting_wins(self, monkeypatch) -> None:
+        import os
+
+        monkeypatch.setenv("DISABLE_SAFETENSORS_CONVERSION", "false")
+        models.prevent_duplicate_download()
+        assert os.environ["DISABLE_SAFETENSORS_CONVERSION"] == "false"
+
+
+def test_an_intel_mac_is_told_why_and_not_to_install_anything(monkeypatch) -> None:
+    monkeypatch.setattr(models_cli, "pytorch_available", lambda: False)
+    hint = models_cli.install_hint()
+    assert "Intel" in hint
+    assert "pip install" not in hint

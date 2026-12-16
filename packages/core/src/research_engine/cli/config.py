@@ -122,16 +122,20 @@ def _offer_models(*, interactive: bool) -> None:
     from research_engine.adapters.inference import models
     from research_engine.cli.models import local_inference_installed, local_targets, pull_models
     from research_engine.config import load_settings
+    from research_engine.installation import NO_LOCAL_INFERENCE, extra_fix, pytorch_available
 
     settings = load_settings()
     missing = [(name, kind) for name, kind in local_targets(settings) if not models.is_cached(name)]
     if not missing:
         return
     sizes = ", ".join(f"{name} ({models.download_size(name)})" for name, _ in missing)
+    if not pytorch_available():
+        typer.echo(f"\n{NO_LOCAL_INFERENCE}.")
+        return
     if not local_inference_installed():
         typer.echo(
             f"\nSearch models not downloaded: {sizes}. They need the local-inference "
-            'extra: pip install "marginalia-ai[local-inference]", then '
+            f"extra: {extra_fix('local-inference')}, then "
             "`research-engine models pull`."
         )
         return

@@ -10,7 +10,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from research_engine.domain.errors import EmbeddingUnavailable
+from research_engine.domain.errors import EmbeddingUnavailable, EmbeddingUnsupported
 from research_engine.mcp.tools import ingest_files, ingest_status
 from research_engine.services.ingestion import jobs as jobs_module
 
@@ -216,8 +216,30 @@ class TestIngestFiles:
         result = await ingest_files.handler(container, paths=[str(inbox)])
 
         assert result["error"]["code"] == "embedding_unavailable"
-        assert result["error"]["fix"].startswith('pip install "marginalia-ai[local-inference]"')
+        assert result["error"]["fix"].startswith(
+            'python -m pip install "marginalia-ai[local-inference]"'
+        )
         assert orchestrator.calls == []
+
+    @pytest.mark.asyncio
+    async def test_a_computer_that_can_never_embed_adds_the_text_and_says_so(
+        self, tmp_path, inbox
+    ) -> None:
+        class Inference:
+            def ensure_bulk_ready(self):
+                raise EmbeddingUnsupported("PyTorch is not available for this Mac.")
+
+        runs = FakeRuns()
+        orchestrator = FakeOrchestrator(runs)
+        container = _container(tmp_path, orchestrator, runs, inference=Inference())
+
+        result = await ingest_files.handler(container, paths=[str(inbox)])
+
+        assert result["status"] == "ok"
+        assert len(orchestrator.calls) == 1
+        assert result["notes"] == [
+            "Stored for keyword search only. PyTorch is not available for this Mac."
+        ]
 
     @pytest.mark.asyncio
     async def test_a_quick_run_returns_the_added_files_with_titles(self, tmp_path, inbox) -> None:

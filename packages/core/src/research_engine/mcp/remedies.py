@@ -12,6 +12,8 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING, Any
 
+from research_engine.installation import NO_PYTORCH, extra_fix
+
 if TYPE_CHECKING:
     from research_engine.plugins.activation import IdlePlugin
 
@@ -39,13 +41,19 @@ CONFIGURATION_FIX = (
 )
 
 
+def extra_remedy(extra: str) -> str:
+    """How to add an optional extra to this installation, or why that cannot work."""
+    fix = extra_fix(extra)
+    return fix if fix == NO_PYTORCH else f"{fix}, {RESTART}"
+
+
 def remedy_for_text(text: str) -> str | None:
     """The fix a message implies, when it names one."""
     if "models pull" in text:
         return "research-engine models pull"
     match = _EXTRA.search(text)
     if match:
-        return f'pip install "marginalia-ai[{match.group(1)}]", {RESTART}'
+        return extra_remedy(match.group(1))
     if "embeddings backfill" in text:
         return "research-engine embeddings backfill"
     if "RE_RERANKER_PROVIDER" in text and "accelerator" in text:

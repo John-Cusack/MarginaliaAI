@@ -62,14 +62,14 @@ class PDFTextModule:
     @staticmethod
     def _extract(source_path: Path) -> tuple[str, str, dict]:
         try:
-            import fitz  # pymupdf
+            import pymupdf
         except ImportError as exc:
             raise RuntimeError(
                 "PDF text parsing support is not installed. Install "
                 "marginalia-ai[documents]."
             ) from exc
 
-        doc = fitz.open(str(source_path))
+        doc = pymupdf.open(str(source_path))
         try:
             pages_text: list[str] = []
             for page in doc:

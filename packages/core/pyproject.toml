@@ -45,13 +45,17 @@ openai = [
     "openai>=1.10,<2",
 ]
 local-inference = [
-    "sentence-transformers>=3.0,<4",
+    # Not on Intel Macs: PyTorch's last build for them is 2.2, which the model
+    # library refuses to load bge-m3 with, and which no Python past 3.12 can
+    # install. Without the marker the whole install fails there; with it the
+    # engine installs and searches by keyword. See `installation.py`.
+    "sentence-transformers>=3.0,<4; sys_platform != 'darwin' or platform_machine != 'x86_64'",
 ]
 documents = [
-    "pymupdf>=1.24,<2",
+    "pymupdf>=1.24.3,<2",
     "ebooklib>=0.18,<1",
     "beautifulsoup4>=4.12,<5",
-    "lxml>=5.1,<6",
+    "lxml>=5.1,<7",
 ]
 document-ai = [
     "docling>=2.70,<3",
@@ -59,15 +63,15 @@ document-ai = [
 embed-server = [
     "fastapi>=0.110",
     "uvicorn>=0.27",
-    "sentence-transformers>=3.0,<4",
+    "sentence-transformers>=3.0,<4; sys_platform != 'darwin' or platform_machine != 'x86_64'",
 ]
 full = [
     "openai>=1.10,<2",
-    "sentence-transformers>=3.0,<4",
-    "pymupdf>=1.24,<2",
+    "sentence-transformers>=3.0,<4; sys_platform != 'darwin' or platform_machine != 'x86_64'",
+    "pymupdf>=1.24.3,<2",
     "ebooklib>=0.18,<1",
     "beautifulsoup4>=4.12,<5",
-    "lxml>=5.1,<6",
+    "lxml>=5.1,<7",
     "docling>=2.70,<3",
     "fastapi>=0.110",
     "uvicorn>=0.27",

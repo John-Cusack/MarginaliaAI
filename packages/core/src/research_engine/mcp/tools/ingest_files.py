@@ -9,9 +9,9 @@ from typing import Any
 
 import structlog
 
-from research_engine.domain.errors import EmbeddingUnavailable
+from research_engine.domain.errors import EmbeddingUnavailable, EmbeddingUnsupported
 from research_engine.mcp.errors import envelope, failed
-from research_engine.mcp.remedies import remedy_for
+from research_engine.mcp.remedies import extra_remedy, remedy_for
 from research_engine.modules.requirements import files_under, missing_support
 from research_engine.services.ingestion.jobs import get_ingest_jobs, next_step, run_report
 
@@ -116,8 +116,7 @@ async def handler(
                 "source": str(f),
                 "status": "unsupported",
                 "error": f"{f.suffix} files need an extra this install lacks",
-                "fix": f"{unsupported_by_suffix[f.suffix.lower()].install_line} in a "
-                "terminal, then restart the server",
+                "fix": extra_remedy(unsupported_by_suffix[f.suffix.lower()].extra),
             }
             for f in files
             if f.suffix.lower() in unsupported_by_suffix
@@ -131,12 +130,16 @@ async def handler(
             }
 
         notes: list[str] = []
+        text_only = False
         inference = getattr(container, "inference", None)
         if inference is not None and hasattr(inference, "ensure_bulk_ready"):
             try:
                 ready = inference.ensure_bulk_ready()
                 if inspect.isawaitable(ready):
                     await ready
+            except EmbeddingUnsupported as exc:
+                text_only = True
+                notes.append(f"Stored for keyword search only. {exc}")
             except EmbeddingUnavailable as exc:
                 return envelope(
                     "embedding_unavailable",
@@ -144,7 +147,8 @@ async def handler(
                     {"files": [str(f) for f in supported]},
                     fix=remedy_for(exc),
                 )
-        notes.extend(_download_notes(settings, inference))
+        if not text_only:
+            notes.extend(_download_notes(settings, inference))
 
         jobs = get_ingest_jobs(container)
         job = jobs.start(container.ingestion_service, supported)
@@ -172,7 +176,9 @@ async def handler(
         if notes:
             report["notes"] = notes
         step = next_step(report)
-        if step:
+        # Finished without vectors that can never come: the note says why, and
+        # "run the backfill" would be advice that cannot work.
+        if step and (report["status"] == "running" or not text_only):
             report["next"] = step
         return report
     except Exception as e:

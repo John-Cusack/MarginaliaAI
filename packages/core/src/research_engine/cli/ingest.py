@@ -39,7 +39,11 @@ async def _ingest(sources: list[Path], plugin: str | None, concurrency: int):
     )
     from research_engine.composition import build_container
     from research_engine.config import load_settings
-    from research_engine.domain.errors import EmbeddingUnavailable, IngestRefused
+    from research_engine.domain.errors import (
+        EmbeddingUnavailable,
+        EmbeddingUnsupported,
+        IngestRefused,
+    )
     from research_engine.modules.requirements import (
         describe_missing,
         files_under,
@@ -73,8 +77,12 @@ async def _ingest(sources: list[Path], plugin: str | None, concurrency: int):
         # The embedder is built on first use. Build it now, so a missing
         # `local-inference` extra is one line here and not a failure after
         # every document has been parsed.
+        text_only = False
         try:
             container.inference.ensure_bulk_ready()
+        except EmbeddingUnsupported as exc:
+            text_only = True
+            console.print(f"[yellow]Storing text for keyword search. {escape(str(exc))}[/yellow]")
         except EmbeddingUnavailable as exc:
             console.print(f"[red]{escape(str(exc))}[/red]")
             raise typer.Exit(code=1) from exc
@@ -100,12 +108,12 @@ async def _ingest(sources: list[Path], plugin: str | None, concurrency: int):
                 raise typer.Exit(code=1) from exc
             progress.update(task, completed=stats["total"], total=stats["total"] or None)
 
-        _print_summary(stats)
+        _print_summary(stats, text_only=text_only)
     finally:
         await container.close()
 
 
-def _print_summary(stats: dict) -> None:
+def _print_summary(stats: dict, *, text_only: bool = False) -> None:
     console.print("\n[bold green]Ingestion complete:[/bold green]")
     console.print(f"  Total:   {stats['total']}")
     console.print(f"  OK:      {stats['ok']}")
@@ -120,7 +128,7 @@ def _print_summary(stats: dict) -> None:
             "every reason is in the ingestion_items table."
         )
     gaps = stats.get("embedding_gaps") or 0
-    if gaps:
+    if gaps and not text_only:
         console.print(
             f"  [yellow]{gaps} passage(s) were stored without a vector.[/yellow] "
             "Run `research-engine embeddings backfill` to embed them."

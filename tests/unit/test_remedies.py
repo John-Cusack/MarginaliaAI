@@ -28,7 +28,7 @@ class TestRemedyFor:
             "or set RE_EMBEDDING_PROVIDER=remote_api."
         )
         assert remedies.remedy_for(exc) == (
-            'pip install "marginalia-ai[local-inference]", then restart the server'
+            'python -m pip install "marginalia-ai[local-inference]", then restart the server'
         )
 
     def test_a_model_not_downloaded_becomes_models_pull(self) -> None:

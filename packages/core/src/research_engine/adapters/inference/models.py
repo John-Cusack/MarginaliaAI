@@ -127,6 +127,20 @@ def apply_thread_defaults() -> int | None:
     return physical
 
 
+def prevent_duplicate_download() -> None:
+    """Stop transformers fetching bge-m3 a second time in another format.
+
+    The repository publishes its weights only as ``pytorch_model.bin``. Having
+    loaded them, transformers starts a background thread that asks the hub for
+    a safetensors conversion and downloads that as well: another 2.3 GB that
+    nothing here reads. This is the library's own switch for it; a value the
+    operator set is left alone. Call it before a model is loaded.
+    """
+    import os
+
+    os.environ.setdefault("DISABLE_SAFETENSORS_CONVERSION", "true")
+
+
 def pull_model(model_name: str, kind: ModelKind) -> None:
     """Download a model the way the runtime loads it.
 
@@ -137,6 +151,7 @@ def pull_model(model_name: str, kind: ModelKind) -> None:
     Raises:
         ImportError: the `local-inference` extra is not installed.
     """
+    prevent_duplicate_download()
     if kind == "embedding":
         from sentence_transformers import SentenceTransformer
 

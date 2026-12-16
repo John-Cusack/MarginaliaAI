@@ -48,8 +48,10 @@ from research_engine.adapters.inference import models
 from research_engine.domain.errors import (
     ConfigurationError,
     EmbeddingUnavailable,
+    EmbeddingUnsupported,
     RerankUnavailable,
 )
+from research_engine.installation import NO_LOCAL_INFERENCE, NO_PYTORCH, pytorch_available
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -423,6 +425,8 @@ class InferenceBackends:
         their first batch reports an unreachable host in the same way.
 
         Raises:
+            EmbeddingUnsupported: it never can on this computer. An ingest may
+                go on and store text alone.
             EmbeddingUnavailable: the embedder cannot be built.
         """
         ensure = getattr(self.bulk_embedding, "ensure_ready", None)
@@ -468,6 +472,8 @@ def build_inference(settings: Settings) -> InferenceBackends:
         try:
             from research_engine.adapters.embedding.local_bge import LocalBGEEmbedding
         except ImportError as exc:
+            if not pytorch_available():
+                raise EmbeddingUnsupported(f"{NO_LOCAL_INFERENCE}.") from exc
             raise ConfigurationError(
                 "Local embedding support is not installed. Install "
                 "marginalia-ai[local-inference] or set "
@@ -543,6 +549,11 @@ def build_inference(settings: Settings) -> InferenceBackends:
             try:
                 from research_engine.adapters.reranker.local_bge import LocalBGEReranker
             except ImportError as exc:
+                if not pytorch_available():
+                    raise RerankUnavailable(
+                        f"{NO_PYTORCH}. Results are in fused order; "
+                        "RE_RERANKER_PROVIDER=none silences this."
+                    ) from exc
                 raise ConfigurationError(
                     "Local reranking support is not installed. Install "
                     "marginalia-ai[local-inference], set "
