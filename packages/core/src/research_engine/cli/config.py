@@ -84,11 +84,43 @@ def init(
     typer.echo(f"Wrote {target}")
     if not api_key:
         typer.echo("No API key set; search and reading work without one.")
+
+    _offer_models(interactive=sys.stdin.isatty() and sys.stdout.isatty())
+
     typer.echo(
         "\nNext: connect an MCP client.\n"
         "  research-engine mcp-config --write    # Claude Desktop\n"
         "  research-engine mcp-config --client claude-code"
     )
+
+
+def _offer_models(*, interactive: bool) -> None:
+    """Fetch the search models now, with consent, rather than during the first ingest."""
+    from research_engine.adapters.inference import models
+    from research_engine.cli.models import local_inference_installed, local_targets, pull_models
+    from research_engine.config import load_settings
+
+    settings = load_settings()
+    missing = [(name, kind) for name, kind in local_targets(settings) if not models.is_cached(name)]
+    if not missing:
+        return
+    sizes = ", ".join(f"{name} ({models.download_size(name)})" for name, _ in missing)
+    if not local_inference_installed():
+        typer.echo(
+            f"\nSearch models not downloaded: {sizes}. They need the local-inference "
+            'extra: pip install "marginalia-ai[local-inference]", then '
+            "`research-engine models pull`."
+        )
+        return
+    if not interactive:
+        typer.echo(f"\nSearch models not downloaded: {sizes}. Run `research-engine models pull`.")
+        return
+    if typer.confirm(f"\nDownload the search models now? {sizes}", default=True):
+        pull_models(settings)
+    else:
+        typer.echo(
+            "Skipped. `research-engine models pull` fetches them later; the first ingest would too."
+        )
 
 
 _SOURCE_ORDER = {"override": 0, "environment": 1, "env file": 2, "default": 3}

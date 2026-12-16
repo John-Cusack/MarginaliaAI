@@ -37,12 +37,14 @@ bit-identical, `max|Δ| = 0.00e+00`. What differs is the *cost of degrading*:
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
 import structlog
 
+from research_engine.adapters.inference import models
 from research_engine.domain.errors import (
     ConfigurationError,
     EmbeddingUnavailable,
@@ -211,6 +213,13 @@ class LazyEmbedding:
     A build that fails raises `EmbeddingUnavailable` carrying the install hint,
     which is the signal `HybridSearchService` already degrades on and the bulk
     paths already stop on. The cause is preserved as `__cause__`.
+
+    ``download`` is the one policy that differs between the two paths that
+    share a local model. The bulk path (ingest, backfill) may fetch the 2.3 GB
+    on first use, with a line saying so; a long job is the place for it. The
+    query path may not: a search that silently blocks for minutes inside an
+    MCP call looks like a hung server, so it degrades to keyword matching and
+    names `models pull` instead.
     """
 
     def __init__(
@@ -218,11 +227,15 @@ class LazyEmbedding:
         model_name: str,
         dim: int,
         build: Callable[[], EmbeddingPort],
+        *,
+        download: bool = True,
     ) -> None:
         self._model_name = model_name
         self._dim = dim
         self._build = build
+        self._download = download
         self._inner: EmbeddingPort | None = None
+        self._announced = False
 
     @property
     def model_name(self) -> str:
@@ -254,26 +267,79 @@ class LazyEmbedding:
                 raise EmbeddingUnavailable(str(exc)) from exc
         return self._inner
 
+    def _ready_to_run(self) -> EmbeddingPort:
+        """The inner adapter, once the download question is settled."""
+        inner = self.ensure_ready()
+        if getattr(inner, "loaded", True):
+            return inner
+        is_cached = getattr(inner, "is_cached", None)
+        if is_cached is not None and not is_cached():
+            if not self._download:
+                raise EmbeddingUnavailable(
+                    models.not_downloaded_hint(self._model_name, "embedding")
+                )
+            if not self._announced:
+                logger.info(
+                    "model_download_started",
+                    model=self._model_name,
+                    size=models.download_size(self._model_name),
+                    detail="One-time download into the Hugging Face cache; "
+                    "`research-engine models pull` does this ahead of time.",
+                )
+                self._announced = True
+        return inner
+
     async def embed(self, text: str) -> list[float]:
-        return await self.ensure_ready().embed(text)
+        return await self._ready_to_run().embed(text)
 
     async def embed_batch(self, texts: Sequence[str]) -> list[list[float]]:
         if not texts:
             return []
-        return await self.ensure_ready().embed_batch(list(texts))
+        return await self._ready_to_run().embed_batch(list(texts))
+
+
+#: Why a default install skips reranking on a CPU, said once per process.
+CPU_RERANK_HINT = (
+    "Reranking is skipped: no GPU or Apple accelerator was found, and the "
+    "cross-encoder on a CPU costs about a minute per search. Results are in "
+    "fused order. Set RE_RERANKER_PROVIDER=local_bge to run it anyway, or "
+    "RE_RERANKER_PROVIDER=none to turn it off and silence this."
+)
 
 
 class LazyReranker:
-    """A local reranker built on first use; see `LazyEmbedding` for why.
+    """A local reranker built on first use, and bounded in what it may cost.
 
-    A build that fails raises `RerankUnavailable`, so the search returns its
-    fused ranking flagged `rerank_unavailable` instead of failing.
+    Three things make the search return its fused ranking, flagged
+    `rerank_unavailable`, instead of failing or stalling:
+
+    - a build that fails (the extra is not installed);
+    - a model that is not downloaded (reranking is query-path only, so it
+      never downloads; `models pull` does);
+    - a CPU-only machine when the provider was left at its default, because
+      the cross-encoder measured 48.8 s of a 49.1 s search there. An explicit
+      ``RE_RERANKER_PROVIDER=local_bge`` is taken as informed consent.
+
+    And one bounds the cost when it does run: a call slower than ``timeout``
+    is abandoned for this search. The thread finishes its work unobserved; the
+    person has their answer.
     """
 
-    def __init__(self, model_name: str, build: Callable[[], RerankerPort]) -> None:
+    def __init__(
+        self,
+        model_name: str,
+        build: Callable[[], RerankerPort],
+        *,
+        timeout: float | None = None,
+        allow_cpu: bool = True,
+    ) -> None:
         self._model_name = model_name
         self._build = build
+        self._timeout = timeout
+        self._allow_cpu = allow_cpu
         self._inner: RerankerPort | None = None
+        self._cpu_refused = False
+        self._warned_cpu = False
 
     @property
     def model_name(self) -> str:
@@ -295,12 +361,47 @@ class LazyReranker:
                 raise RerankUnavailable(str(exc)) from exc
         return self._inner
 
+    async def _ready_to_run(self) -> RerankerPort:
+        inner = self.ensure_ready()
+        if self._cpu_refused:
+            raise RerankUnavailable(CPU_RERANK_HINT)
+        if not getattr(inner, "loaded", True):
+            is_cached = getattr(inner, "is_cached", None)
+            if is_cached is not None and not is_cached():
+                raise RerankUnavailable(
+                    models.not_downloaded_hint(self._model_name, "reranker")
+                )
+            if not self._allow_cpu and models.accelerator() is None:
+                self._cpu_refused = True
+                if not self._warned_cpu:
+                    logger.warning("rerank_skipped_on_cpu", detail=CPU_RERANK_HINT)
+                    self._warned_cpu = True
+                raise RerankUnavailable(CPU_RERANK_HINT)
+            load = getattr(inner, "load", None)
+            if load is not None:
+                # Outside the timeout: loading is one-time and slow, and a
+                # timeout that fired on it would skip reranking forever.
+                await load()
+        return inner
+
     async def rerank(
         self, query: str, passage_ids: list[UUID], texts: list[str], k: int
     ) -> list[tuple[UUID, float]]:
         if not texts:
             return []
-        return await self.ensure_ready().rerank(query, passage_ids, texts, k)
+        inner = await self._ready_to_run()
+        call = inner.rerank(query, passage_ids, texts, k)
+        if self._timeout is None:
+            return await call
+        try:
+            return await asyncio.wait_for(call, self._timeout)
+        except TimeoutError as exc:
+            raise RerankUnavailable(
+                f"Reranking {len(texts)} candidates took longer than "
+                f"{self._timeout:.0f}s and was skipped for this search; results "
+                f"are in fused order. Lower rerank_n, or set "
+                f"RE_RERANKER_PROVIDER=none."
+            ) from exc
 
 
 @dataclass
@@ -374,9 +475,19 @@ def build_inference(settings: Settings) -> InferenceBackends:
             ) from exc
         if "e" not in _local_cache:
             _local_cache["e"] = LocalBGEEmbedding(
-                settings.embedding_model, settings.embedding_dim
+                settings.embedding_model,
+                settings.embedding_dim,
+                batch_size=settings.embedding_batch_size,
             )
         return _local_cache["e"]
+
+    def lazy_local(*, download: bool) -> LazyEmbedding:
+        return LazyEmbedding(
+            settings.embedding_model,
+            settings.embedding_dim,
+            local_embedding,
+            download=download,
+        )
 
     closeables: list[Any] = []
     waker = _query_path_waker(settings)
@@ -388,10 +499,10 @@ def build_inference(settings: Settings) -> InferenceBackends:
 
     if embed_mode == "local_bge":
         # Built on first use: the import alone is most of a command's start-up,
-        # and a missing extra must not keep the server from its handshake.
-        query_embedding = bulk_embedding = LazyEmbedding(
-            settings.embedding_model, settings.embedding_dim, local_embedding
-        )
+        # and a missing extra must not keep the server from its handshake. Two
+        # wrappers around one model: bulk work may download it, a query may not.
+        bulk_embedding = lazy_local(download=True)
+        query_embedding = lazy_local(download=False)
         embed_summary = f"embedding local ({settings.embedding_model}), loaded on first use"
     else:
         assert base_url is not None  # _resolve_mode guarantees it
@@ -412,7 +523,7 @@ def build_inference(settings: Settings) -> InferenceBackends:
             query_remote = WakeOnUnavailableEmbedding(remote, waker)
         if embed_mode == "auto":
             query_embedding = QueryEmbeddingWithFallback(
-                query_remote, local_embedding, base_url=base_url
+                query_remote, lambda: lazy_local(download=False), base_url=base_url
             )
             embed_summary = f"embedding {base_url}, queries fall back to local"
         else:
@@ -440,8 +551,18 @@ def build_inference(settings: Settings) -> InferenceBackends:
                 ) from exc
             return LocalBGEReranker(settings.reranker_model)
 
-        reranker = LazyReranker(settings.reranker_model, local_reranker)
+        # A provider the person set is a choice; the default is not, and on a
+        # CPU the default would cost a minute per search. See `LazyReranker`.
+        chosen = "reranker_provider" in settings.model_fields_set
+        reranker = LazyReranker(
+            settings.reranker_model,
+            local_reranker,
+            timeout=settings.reranker_timeout,
+            allow_cpu=chosen,
+        )
         rerank_summary = f"reranking local ({settings.reranker_model}), loaded on first use"
+        if not chosen:
+            rerank_summary += ", skipped without an accelerator"
     else:
         assert base_url is not None
         remote_reranker = RemoteReranker(

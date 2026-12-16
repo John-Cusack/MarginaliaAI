@@ -32,6 +32,7 @@ COMMAND_GROUPS = [
     "extraction",
     "ingest",
     "mcp-config",
+    "models",
     "plugin",
     "reindex",
     "search",

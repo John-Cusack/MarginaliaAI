@@ -399,6 +399,19 @@ command, no ANSI off a terminal, quiet automatic migrations, debug floor).
 Item 5 (`ingest_files` over MCP) is left for Phase C as planned; the agent
 is told, in its instructions, that ingestion happens in a terminal.
 
+Phase B is implemented on the same branch: items 6 (reranker timeout; the
+default provider skips reranking without an accelerator and says so), 8 (a
+search never downloads; `models pull` and `models status`; `config init`
+offers the download; bulk work logs the size before fetching), 9 (`doctor`
+installation section with a timed embed), 10 (per-file failures with reasons
+in the summary, extras pre-check before the database opens, determinate
+progress, an estimate after the first batch, passages committed before
+vectors so `embeddings backfill` recovers an interrupted ingest) and 11 (one
+encode queue, `embedding_batch_size` honoured, torch threads capped at
+physical cores). Search results gained `notes` explaining each `degraded`
+marker. The smaller-reranker trade-off (§7) is untouched: the CPU default is
+"skip and say so", not a different model.
+
 Phase A, the install (items 1 to 4, 7, 14): after it, `pip install`,
 `research-engine mcp-config --write`, restart Claude Desktop, and the agent
 says hello and explains the corpus is empty. About three days.

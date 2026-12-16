@@ -58,6 +58,7 @@ class HybridSearchService:
         # Once per process: the first keyword-only answer explains itself in
         # the log, the thousandth would bury everything else.
         self._warned_embedding = False
+        self._warned_rerank = False
 
     async def find_passages(self, query: SearchQuery) -> SearchResult:
         # Stage 1: Build candidate set from filters
@@ -91,6 +92,7 @@ class HybridSearchService:
 
         total_candidates = len(candidate_ids) if candidate_ids else 0
         degraded: list[str] = []
+        notes: list[str] = []
 
         # Handle single-mode searches
         if query.fusion_mode == FusionMode.vector_only:
@@ -130,6 +132,7 @@ class HybridSearchService:
                 )
                 fused = [(pid, s, {"keyword": s}) for pid, s in kw_hits]
                 degraded.append("embedding_unavailable")
+                notes.append(f"Keyword matching only: {exc}")
             else:
                 vec_task = asyncio.create_task(
                     self._passages.vector_search(
@@ -174,13 +177,17 @@ class HybridSearchService:
                 # refines an ordering that is already useful, so an unreachable
                 # cross-encoder should cost precision, not the whole answer —
                 # and `degraded` means the caller can tell the difference.
-                logger.warning(
-                    "rerank_skipped",
-                    error=str(exc),
-                    candidates=len(top_n),
-                    detail="Returning fused results unreranked.",
-                )
+                if not self._warned_rerank:
+                    logger.warning(
+                        "rerank_skipped",
+                        error=str(exc),
+                        candidates=len(top_n),
+                        detail="Returning fused results unreranked; said once, "
+                        "every result carries the marker.",
+                    )
+                    self._warned_rerank = True
                 degraded.append("rerank_unavailable")
+                notes.append(f"Not reranked: {exc}")
             else:
                 # Merge rerank scores with existing breakdowns
                 breakdown_map = {pid: bd for pid, _, bd in top_n}
@@ -198,6 +205,7 @@ class HybridSearchService:
             total_candidates=total_candidates,
             applied_filters=filters_applied,
             degraded=degraded,
+            notes=notes,
         )
 
     async def similar_to(

@@ -32,11 +32,7 @@ class FakeDocRepo:
 
     async def find_by_edition_id(self, _tx: Any, edition_id: UUID) -> Any | None:
         return next(
-            (
-                document
-                for document, draft in self.rows
-                if draft.edition_id == edition_id
-            ),
+            (document for document, draft in self.rows if draft.edition_id == edition_id),
             None,
         )
 
@@ -51,9 +47,7 @@ class FakeEditionRepo:
         self.rows: dict[str, Any] = {}
         self.locked: list[str] = []
 
-    async def upsert_key(
-        self, _tx: Any, edition_key: str, *, lock: bool = False
-    ) -> Any:
+    async def upsert_key(self, _tx: Any, edition_key: str, *, lock: bool = False) -> Any:
         edition = self.rows.setdefault(
             edition_key,
             SimpleNamespace(id=uuid4(), edition_key=edition_key),
@@ -139,7 +133,7 @@ async def store(
     draft: DocumentDraft,
     metadata: dict[str, Any],
     text: str,
-) -> tuple[Any, list[Any], bool]:
+) -> tuple[Any, list[Any], bool, int]:
     return await service._store_file_document(  # noqa: SLF001 - transactional contract
         draft=draft,
         metadata=metadata,
@@ -155,10 +149,10 @@ async def test_different_artifacts_with_one_edition_become_one_document(service)
     orchestrator, documents = service
     metadata = {"edition_key": "doi:10.1000/article"}
 
-    first, _, first_duplicate = await store(
+    first, _, first_duplicate, _ = await store(
         orchestrator, document("/downloads/a.pdf", b"first"), metadata, "first text"
     )
-    second, _, second_duplicate = await store(
+    second, _, second_duplicate, _ = await store(
         orchestrator, document("/library/a.pdf", b"second"), metadata, "second text"
     )
 
@@ -200,3 +194,90 @@ async def test_plugin_components_link_without_collapsing_the_edition(service) ->
 
     assert len(documents.rows) == 2
     assert len({draft.edition_id for _, draft in documents.rows}) == 1
+
+
+# --- passages commit before vectors ------------------------------------------
+
+
+class RecordingTx:
+    """Counts the transactions the orchestrator opens."""
+
+    opened = 0
+
+
+class DeadEmbedding(FakeEmbedding):
+    async def embed_batch(self, texts: list[str]) -> list[list[float]]:
+        from research_engine.domain.errors import EmbeddingUnavailable
+
+        raise EmbeddingUnavailable("gpu-host is asleep")
+
+
+@pytest.fixture
+def counting_service(monkeypatch: pytest.MonkeyPatch, request):
+    from research_engine.services.ingestion import orchestrator as module
+
+    RecordingTx.opened = 0
+
+    @asynccontextmanager
+    async def fake_transaction(_engine: object):
+        RecordingTx.opened += 1
+        yield SimpleNamespace(conn=object())
+
+    monkeypatch.setattr(module, "transaction", fake_transaction)
+    embedding = request.param if hasattr(request, "param") else FakeEmbedding()
+    return IngestionOrchestrator(
+        docs=FakeDocRepo(),
+        passages=FakePassageRepo(),
+        embedding=embedding,
+        ingestion_runs=object(),
+        dispatcher=object(),
+        engine=object(),
+        editions=FakeEditionRepo(),
+        embedding_batch_size=1,
+    )
+
+
+async def test_passages_commit_before_the_first_vector(counting_service) -> None:
+    """One transaction for the document and its passages, then one per batch.
+
+    An interrupt during a forty-minute embed used to roll the whole document
+    back; now it is keyword-searchable from the first commit and `embeddings
+    backfill` finishes the vectors.
+    """
+    text = "one two three"
+    drafts = [passage("one"), passage("two"), passage("three")]
+
+    doc, saved, duplicate, gaps = await counting_service._store_file_document(  # noqa: SLF001
+        draft=document("/a.pdf", b"a"),
+        metadata={},
+        full_text=text,
+        module=SimpleNamespace(id="test", version="1"),
+        passage_drafts=drafts,
+        title="Article",
+        language="en",
+    )
+
+    assert not duplicate
+    assert gaps == 0
+    assert len(saved) == 3
+    assert RecordingTx.opened == 1 + 3  # the document, then one batch per passage
+
+
+@pytest.mark.parametrize("counting_service", [DeadEmbedding()], indirect=True)
+async def test_an_embedding_outage_leaves_the_document_and_says_so(counting_service) -> None:
+    from research_engine.domain.errors import EmbeddingUnavailable
+
+    with pytest.raises(EmbeddingUnavailable):
+        await counting_service._store_file_document(  # noqa: SLF001
+            draft=document("/a.pdf", b"a"),
+            metadata={},
+            full_text="one",
+            module=SimpleNamespace(id="test", version="1"),
+            passage_drafts=[passage("one")],
+            title="Article",
+            language="en",
+        )
+
+    # The document transaction had already committed when the outage struck.
+    assert RecordingTx.opened >= 1
+    assert len(counting_service._docs.rows) == 1  # noqa: SLF001

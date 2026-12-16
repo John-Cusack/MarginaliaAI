@@ -121,9 +121,7 @@ def test_values_load_from_the_resolved_file(
     assert settings.llm_budget_usd == 12.5
 
 
-def test_environment_beats_the_file(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_environment_beats_the_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     env = tmp_path / "custom.env"
     env.write_text("RE_DEFAULT_LANGUAGE=de\n")
     monkeypatch.setenv(f"{ENV_PREFIX}ENV_FILE", str(env))
@@ -152,9 +150,7 @@ def test_report_attributes_each_value_to_its_source(
     assert by_name["search_window_min_tokens"].source == "default"
 
 
-def test_report_never_prints_secret_values(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_report_never_prints_secret_values(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     env = tmp_path / "custom.env"
     env.write_text("RE_ANTHROPIC_API_KEY=sk-ant-supersecret\n")
     monkeypatch.setenv(f"{ENV_PREFIX}ENV_FILE", str(env))
@@ -324,6 +320,26 @@ class TestConfigInit:
         assert forced.exit_code == 0, forced.output
         assert "RE_LOG_LEVEL=DEBUG" not in target.read_text()
 
+    def test_offers_the_model_download_without_starting_it_off_a_terminal(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """CliRunner is not a terminal: the hint is printed, nothing is fetched."""
+        from research_engine.adapters.inference import models
+        from research_engine.cli import models as models_cli
+
+        monkeypatch.setenv(f"{ENV_PREFIX}DATA_DIR", str(tmp_path / "data"))
+        monkeypatch.setattr(models, "is_cached", lambda name: False)
+        monkeypatch.setattr(models_cli, "local_inference_installed", lambda: True)
+        monkeypatch.setattr(
+            models_cli, "pull_models", lambda *a, **k: pytest.fail("must not download")
+        )
+
+        result = self._run()
+
+        assert result.exit_code == 0, result.output
+        assert "Search models not downloaded" in result.output
+        assert "research-engine models pull" in result.output
+
     def test_a_database_url_is_written_when_given(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -343,9 +359,7 @@ def test_config_show_masks_the_database_password(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`config init` sends people to `config show`; it must not print the password."""
-    settings = Settings(
-        _env_file=None, db_url="postgresql+asyncpg://re:do-not-print@db.lan/corpus"
-    )
+    settings = Settings(_env_file=None, db_url="postgresql+asyncpg://re:do-not-print@db.lan/corpus")
 
     reports = {r.name: r for r in describe_settings(settings, find_env_file(tmp_path))}
 

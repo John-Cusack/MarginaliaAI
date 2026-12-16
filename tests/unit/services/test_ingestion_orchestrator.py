@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from pathlib import Path  # noqa: TC003
 from types import SimpleNamespace
-from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
 import pytest
@@ -12,9 +12,6 @@ import pytest
 from research_engine.domain.documents import Document, DocumentFilter
 from research_engine.domain.errors import IngestRefused
 from research_engine.services.ingestion.orchestrator import IngestionOrchestrator
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 
 class _FakeDocumentRepo:
@@ -168,12 +165,10 @@ def _guard_orchestrator(
         return []
 
     async def fake_store(self: object, **kwargs: object) -> tuple:
-        return (SimpleNamespace(id=uuid4()), [], False)
+        return (SimpleNamespace(id=uuid4()), [], False, 0)
 
     monkeypatch.setattr(module, "run_chunking", fake_chunking)
-    monkeypatch.setattr(
-        IngestionOrchestrator, "_store_file_document", fake_store
-    )
+    monkeypatch.setattr(IngestionOrchestrator, "_store_file_document", fake_store)
     runs, dispatcher = _FakeRuns(), _FakeDispatcher()
     service = IngestionOrchestrator(
         docs=_FakeDocs(),
@@ -232,6 +227,7 @@ class TestForbiddenRoots:
         with pytest.raises(IngestRefused):
             await service.ingest_paths([outside])
         assert dispatcher.calls == []
+
     @pytest.mark.asyncio
     async def test_sibling_outside_vault_ingests(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
@@ -264,12 +260,10 @@ class TestForbiddenRoots:
             return []
 
         async def fake_store(self: object, **kwargs: object) -> tuple:
-            return (SimpleNamespace(id=uuid4()), [], False)
+            return (SimpleNamespace(id=uuid4()), [], False, 0)
 
         monkeypatch.setattr(module, "run_chunking", fake_chunking)
-        monkeypatch.setattr(
-            IngestionOrchestrator, "_store_file_document", fake_store
-        )
+        monkeypatch.setattr(IngestionOrchestrator, "_store_file_document", fake_store)
         runs, dispatcher = _FakeRuns(), _FakeDispatcher()
         service = IngestionOrchestrator(
             docs=_FakeDocs(),
@@ -283,3 +277,67 @@ class TestForbiddenRoots:
         stats = await service.ingest_paths([note])
 
         assert stats["ok"] == 1
+
+
+class TestRunSummary:
+    """A summary that names what failed, and why, instead of counting it."""
+
+    @pytest.mark.asyncio
+    async def test_failures_are_named_with_their_reason(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        from research_engine.domain.errors import EmbeddingUnavailable
+        from research_engine.services.ingestion import orchestrator as module
+
+        good = tmp_path / "good.md"
+        good.write_text("fine\n")
+        bad = tmp_path / "bad.md"
+        bad.write_text("breaks\n")
+
+        async def fake_chunking(*args: object, **kwargs: object) -> list:
+            return []
+
+        async def fake_store(self: object, **kwargs: object) -> tuple:
+            if kwargs["draft"].source.endswith("bad.md"):
+                raise EmbeddingUnavailable("gpu-host is asleep")
+            return (SimpleNamespace(id=uuid4()), [], False, 2)
+
+        monkeypatch.setattr(module, "run_chunking", fake_chunking)
+        monkeypatch.setattr(IngestionOrchestrator, "_store_file_document", fake_store)
+        seen: list[dict] = []
+        service = IngestionOrchestrator(
+            docs=_FakeDocs(),
+            passages=object(),
+            embedding=object(),
+            ingestion_runs=_FakeRuns(),
+            dispatcher=_FakeDispatcher(),
+            engine=object(),
+        )
+
+        stats = await service.ingest_paths([good, bad], on_progress=lambda s: seen.append(dict(s)))
+
+        assert (stats["ok"], stats["failed"], stats["embedding_gaps"]) == (1, 1, 2)
+        assert stats["failures"] == [
+            {
+                "source": str(bad),
+                "error": "IngestionError: stored without embeddings "
+                "(EmbeddingUnavailable: gpu-host is asleep). Keyword search finds it "
+                "now; run `research-engine embeddings backfill` once embedding works.",
+            }
+        ]
+        # Progress was reported as files were found and as they finished.
+        assert seen[0]["total"] == 1
+        assert seen[-1]["ok"] + seen[-1]["failed"] == 2
+
+    def test_the_failure_list_is_capped(self) -> None:
+        from research_engine.services.ingestion.orchestrator import MAX_REPORTED_FAILURES
+
+        stats: dict = {"failed": 0}
+        for i in range(MAX_REPORTED_FAILURES + 5):
+            IngestionOrchestrator._record_failure(  # noqa: SLF001
+                stats, Path(f"/f{i}.md"), ValueError("boom")
+            )
+
+        assert stats["failed"] == MAX_REPORTED_FAILURES + 5
+        assert len(stats["failures"]) == MAX_REPORTED_FAILURES
+        assert stats["failures"][0]["error"] == "ValueError: boom"

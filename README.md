@@ -40,18 +40,32 @@ research-engine mcp-config --write
 
 Then quit and reopen Claude Desktop. The `research-engine` server appears in
 its tools, and the agent is told what the corpus holds, which at this point is
-nothing; add material with `research-engine ingest <file-or-folder>`.
+nothing; add material with `research-engine ingest <file-or-folder>`, and run
+`research-engine doctor` whenever something seems off: it checks the
+installation (extras, settings file, database, models, speed) and names the
+command that fixes each finding.
 
 What the install line buys: `local-inference` runs search embedding and
-reranking on your own computer (it brings PyTorch, a large download, and the
-two models, about 4.6 GB, arrive the first time a search or ingest needs
-them); `documents` parses PDF, EPUB and HTML. Without the extras the server
-still starts, verifies quotes and answers keyword searches, and says what to
-install when a tool needs more. `config init` writes
-`~/.research-engine/.env`, read from wherever the engine starts; `mcp-config`
-writes an entry with this installation's absolute path into
-`claude_desktop_config.json` (`--client claude-code` prints the equivalent
-`claude mcp add-json` command).
+reranking on your own computer (it brings PyTorch, a large download);
+`documents` parses PDF, EPUB and HTML. The two models, about 4.6 GB together,
+are downloaded once: `config init` offers to fetch them, `research-engine
+models pull` does it later, and the first ingest does it unasked, with a log
+line. A search never downloads; until the models are there it answers from
+keyword matching and says so. Without the extras the server still starts,
+verifies quotes and answers keyword searches, and says what to install when a
+tool needs more. `config init` writes `~/.research-engine/.env`, read from
+wherever the engine starts; `mcp-config` writes an entry with this
+installation's absolute path into `claude_desktop_config.json` (`--client
+claude-code` prints the equivalent `claude mcp add-json` command).
+
+On a computer without a GPU or Apple accelerator, reranking is skipped and
+results come back in fused order, because the cross-encoder costs about a
+minute per search on a CPU; `RE_RERANKER_PROVIDER=local_bge` runs it anyway,
+`none` turns it off. Embedding a 300-page book on a laptop CPU takes tens of
+minutes; `doctor` measures this machine's pace, and `ingest` prints an
+estimate after its first batch. A document is searchable by keyword as soon
+as its text is stored, and `research-engine embeddings backfill` finishes the
+vectors of an ingest that was interrupted.
 
 The engine runs its own PostgreSQL, with `vector`, `pg_trgm` and `ltree`,
 from a wheel it depends on; the first command that needs the database creates

@@ -59,7 +59,8 @@ def render_instructions(
         "result's `degraded` list names what was skipped: `embedding_unavailable` "
         "means keyword matching only (the embedding model is not installed or "
         "its host is unreachable), `rerank_unavailable` means results are in "
-        "fused order. Tell the user when results are degraded."
+        "fused order; `notes` says why and what restores it. Tell the user "
+        "when results are degraded, and relay the note."
     )
 
     parts.append(

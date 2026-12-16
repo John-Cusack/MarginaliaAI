@@ -49,6 +49,7 @@ from research_engine.cli.eval import eval_app
 from research_engine.cli.extraction import extraction_app
 from research_engine.cli.ingest import ingest_app
 from research_engine.cli.mcp_config import mcp_config_command
+from research_engine.cli.models import models_app
 from research_engine.cli.plugin import plugin_app
 from research_engine.cli.reindex import reindex_app
 from research_engine.cli.search import search_command
@@ -69,6 +70,7 @@ app.add_typer(config_app, name="config", help="Inspect configuration.")
 app.add_typer(database_app, name="db", help="Manage the database schema.")
 app.add_typer(doctor_app, name="doctor", help="Check the corpus against its invariants.")
 app.add_typer(embeddings_app, name="embeddings", help="Embedding coverage and repair.")
+app.add_typer(models_app, name="models", help="Download and inspect the local models.")
 app.add_typer(embed_server_app, name="embed-server", help="Serve embedding and reranking from this machine's GPU.")
 app.add_typer(eval_app, name="eval", help="Measure retrieval quality.")
 app.add_typer(usage_app, name="usage", help="Report LLM spend.")

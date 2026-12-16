@@ -2,6 +2,42 @@
 
 ## Unreleased
 
+### The models explain themselves, and fit a laptop
+
+- A search never downloads a model. Until `BAAI/bge-m3` is on disk, hybrid
+  searches answer from keyword matching with `degraded:
+  ["embedding_unavailable"]` and a `notes` entry naming `research-engine
+  models pull`; bulk work (ingest, backfill, reindex) may download it, and
+  logs the size first. `research-engine models pull` fetches both models on
+  purpose and `models status` reports what is on disk and the accelerator;
+  `config init` offers the download at a terminal.
+- Search results carry `notes`: one sentence per `degraded` marker saying
+  why that stage was skipped and what restores it. The MCP instructions tell
+  the agent to relay it.
+- Reranking is bounded. With the provider left at its default and no GPU or
+  Apple accelerator, the local cross-encoder is skipped (measured: 48.8 s of a
+  49.1 s search on a CPU) and the result says so; an explicit
+  `RE_RERANKER_PROVIDER=local_bge` runs it anyway. A rerank slower than
+  `RE_RERANKER_TIMEOUT` is abandoned for that search. The model loads outside
+  the timeout, so a slow first load never disables reranking.
+- The local adapters run every encode on one worker thread instead of one per
+  ingest worker, honour `RE_EMBEDDING_BATCH_SIZE` as the encode batch, and
+  lower torch's thread count to the physical cores when it exceeds them.
+- `research-engine doctor` checks the installation before the corpus: Python,
+  each extra, the settings file, the API key, whether the database starts and
+  its schema is current, the inference host or the models on disk and the
+  accelerator, one timed embed with passages per minute and the time for a
+  300-page book, and installed plugins that are not running. `--quick` skips
+  the timed embed, `--no-install` and `--no-corpus` select a section.
+- `research-engine ingest` says before opening the database which of the
+  given files need an extra that is not installed (`.pdf` without
+  `documents`, Office files without `document-ai`), shows a determinate
+  progress bar, and names each failed file with its reason. A document's text
+  and passages commit before the first vector is computed and each batch of
+  vectors commits on its own, so an interrupted ingest leaves a
+  keyword-searchable document that `embeddings backfill` completes; the log
+  gives an estimate after the first batch.
+
 ### An install that starts, and connects
 
 - The local embedding and reranking models are built the first time a text

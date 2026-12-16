@@ -57,7 +57,10 @@ class TestPlacement:
             Settings(embedding_provider="local_bge", inference_base_url=HOST)
         )
         assert "local" in backends.summary
-        assert backends.query_embedding is backends.bulk_embedding
+        # Two wrappers (one may download, one may not) around one shared model.
+        assert isinstance(backends.query_embedding, LazyEmbedding)
+        assert isinstance(backends.bulk_embedding, LazyEmbedding)
+        assert backends.query_embedding._build is backends.bulk_embedding._build  # noqa: SLF001
 
     def test_remote_without_a_host_is_a_configuration_error(self):
         with pytest.raises(ConfigurationError, match="RE_INFERENCE_BASE_URL"):

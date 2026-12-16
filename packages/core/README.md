@@ -47,8 +47,20 @@ research-engine mcp-config --client claude-code
 
 The base distribution alone starts, serves the read and verification tools,
 and answers keyword searches; a tool that needs more names the extra to
-install. `local-inference` brings PyTorch, and the two models (about 4.6 GB)
-download the first time a search or ingest needs them.
+install. `local-inference` brings PyTorch; the two models (about 4.6 GB) are
+fetched once by `config init` (with your consent), `research-engine models
+pull`, or the first ingest. A search never downloads them: it answers from
+keyword matching, with a note saying why, until they are there.
+
+```bash
+research-engine models status           # what is on disk, and the accelerator
+research-engine doctor                  # installation, then the corpus; each finding names its fix
+```
+
+Without a GPU or Apple accelerator the default skips reranking (about a
+minute per search on a CPU) and says so in each result's `notes`;
+`RE_RERANKER_PROVIDER=local_bge` forces it, `none` turns it off. A reranker
+slower than `RE_RERANKER_TIMEOUT` (30 s) is skipped for that search.
 
 Wheels are prebuilt for Linux (x86_64 and aarch64, glibc 2.17+), macOS (Apple
 silicon and Intel) and Windows x64, and include a Rust extension that speeds

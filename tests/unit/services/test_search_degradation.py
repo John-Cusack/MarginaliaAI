@@ -119,9 +119,7 @@ async def test_reranking_actually_reorders_when_it_works():
         SearchQuery(text="mishpat", k=3, rerank=True)
     )
 
-    assert [h.passage_id for h in working.hits] != [
-        h.passage_id for h in degraded.hits
-    ]
+    assert [h.passage_id for h in working.hits] != [h.passage_id for h in degraded.hits]
 
 
 class RecordingReranker:
@@ -293,3 +291,27 @@ async def test_a_vector_only_search_has_nothing_to_fall_back_to():
         await service.find_passages(
             SearchQuery(text="mishpat", k=3, fusion_mode=FusionMode.vector_only)
         )
+
+
+@pytest.mark.asyncio
+async def test_each_degraded_marker_comes_with_a_note_saying_why():
+    """The marker says quality dropped; the note says what restores it."""
+    service = HybridSearchService(
+        passages=FakePassages(), embedding=NoEmbedding(), reranker=DeadReranker()
+    )
+
+    result = await service.find_passages(SearchQuery(text="mishpat", k=3, rerank=True))
+
+    assert result.degraded == ["embedding_unavailable", "rerank_unavailable"]
+    assert result.notes == [
+        "Keyword matching only: Local embedding support is not installed.",
+        "Not reranked: gpu-host is asleep",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_full_search_has_no_notes():
+    result = await _service(ReversingReranker()).find_passages(
+        SearchQuery(text="mishpat", k=3, rerank=True)
+    )
+    assert result.notes == []
