@@ -291,7 +291,8 @@ _CHECKS: list[tuple[str, str, str, str | None, str]] = [
         "word_span_quotes_its_word",
         "critical",
         "Indexed word's span does not quote that word in the document text",
-        "re-run scripts/backfill_words.py after repairing the document's text",
+        "repair the document's text, then redo the words step of the corpus setup "
+        "(docs/corpus-setup.md in the source repository)",
         """
         SELECT w.id::text
         FROM core.words w
@@ -304,7 +305,8 @@ _CHECKS: list[tuple[str, str, str, str | None, str]] = [
         "word_span_is_inside_its_document",
         "critical",
         "Indexed word's span runs past the end of the document text",
-        "re-run scripts/backfill_words.py after repairing the document's text",
+        "repair the document's text, then redo the words step of the corpus setup "
+        "(docs/corpus-setup.md in the source repository)",
         """
         SELECT w.id::text
         FROM core.words w

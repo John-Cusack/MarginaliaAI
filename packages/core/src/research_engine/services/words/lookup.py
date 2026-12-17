@@ -240,10 +240,10 @@ class LemmaLookup:
                     "core.verse_map is empty, so no English-tradition reference "
                     "could be resolved and every occurrence reports "
                     "mapping='unmapped'. The Hebrew references are unaffected "
-                    "and remain citable in LHB and WLC. Run "
-                    "`uv run python scripts/load_versification.py` to load the "
-                    "1,978 mappings; migration 016 creates the tables but does "
-                    "not fill them."
+                    "and remain citable in LHB and WLC. The map is part of the "
+                    "maintainer's corpus setup (docs/corpus-setup.md in the source "
+                    "repository, its versification step), not of the schema: "
+                    "migration 016 creates the tables and leaves them empty."
                 )
 
             if not q.include_occurrences:

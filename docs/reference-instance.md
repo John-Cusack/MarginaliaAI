@@ -7,9 +7,11 @@ tunnelled through ssh.
 
 ## Set the profile in the launching command, not only in the env file
 
-`RE_MCP_PROFILE` turns on the deployment guard: settings refuse a `.env` found
-by walking up from the working directory, a `RE_ENV_FILE` that names no file,
-and the built-in development `RE_DB_URL`. The guard can only act on a profile it
+`RE_MCP_PROFILE=reference` (or an explicit `RE_MCP_TOOLS` list) turns on the
+deployment guard: settings refuse a `.env` found by walking up from the
+working directory, a `RE_ENV_FILE` that names no file, and an embedded
+database. The `assistant` profile is one person's own server and does not arm
+it. The guard can only act on a profile it
 can see. A profile written only inside the env file disappears with that file:
 if `RE_ENV_FILE` is wrong or the file has moved, the profile never loads, the
 guard stays off, and `serve` starts with every tool on the development database.

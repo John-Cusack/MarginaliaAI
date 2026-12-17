@@ -21,11 +21,31 @@ ENV_PREFIX = "RE_"
 SECRET_FIELDS = frozenset(
     {"anthropic_api_key", "openai_compatible_api_key", "embedding_api_key"}
 )
+#: Fields holding a URL that may carry a password, shown with it masked.
+URL_FIELDS = frozenset({"db_url"})
+
+
+def _redact_url(value: str) -> str:
+    """A connection URL with its password replaced, or the raw text if unparseable."""
+    from sqlalchemy.engine import make_url
+
+    try:
+        return make_url(value).render_as_string(hide_password=True)
+    except Exception:  # noqa: BLE001 - a malformed URL is still worth showing
+        return value
 
 
 class Settings(BaseSettings):
     # Database
-    db_url: str = "postgresql+asyncpg://re_dev:re_dev_pass@localhost:5435/research_engine"
+    #: Connection URL of a PostgreSQL server you run yourself: the Docker
+    #: container under `tools/dev-postgres`, a box on your LAN or Tailscale
+    #: network, a managed instance. Unset, the engine runs its own PostgreSQL
+    #: from the `embedded-postgres` wheel, with its data under `RE_DB_DIR`.
+    #: Nothing else differs: same schema, migrations, extensions and plugins.
+    #: See `adapters/storage/postgres/server.py`.
+    db_url: str | None = None
+    #: Data directory of the embedded server. Unset means `RE_DATA_DIR/postgres`.
+    db_dir: Path | None = None
 
     # LLM
     llm_provider: Literal["anthropic", "openai_compatible"] = "anthropic"
@@ -115,6 +135,12 @@ class Settings(BaseSettings):
     # Ingestion
     ingest_concurrency: int = 4
     embedding_batch_size: int = 32
+    #: Folders the MCP tool `ingest_files` may read from, separated by the
+    #: platform's path separator (`:` on macOS and Linux, `;` on Windows).
+    #: Unset means one folder, ~/Documents/Marginalia. The terminal command
+    #: `research-engine ingest` is not bound by this: the agent is, so that a
+    #: prompt-injected "add ~/.ssh" reads nothing. The vault is refused either way.
+    ingest_dirs: str | None = None
     #: Accelerator for the single-process Docling path (small documents). The
     #: parallel path always runs on CPU — forked workers cannot share VRAM
     #: usefully. This was declared and never read for as long as it existed; the
@@ -172,7 +198,11 @@ class Settings(BaseSettings):
     #: not only in its env file: a profile that lives only in a missing or
     #: moved `RE_ENV_FILE` never loads, so the guard never sees it and the
     #: server would start with every tool on the development database.
-    mcp_profile: Literal["reference"] | None = None
+    #: `assistant` is the layperson's server: search, read, cite and add files,
+    #: plus any enabled plugin's tools, on the embedded database if that is what
+    #: there is. It is a laptop's own server, not a deployed one, so the guard
+    #: above does not apply to it.
+    mcp_profile: Literal["reference", "assistant"] | None = None
     #: Comma-separated tool names the MCP server may expose. With a profile set
     #: it can only narrow that profile, never widen it. Unset means no list.
     mcp_tools: str | None = None
@@ -186,6 +216,16 @@ class Settings(BaseSettings):
     @property
     def resolved_plugins_dir(self) -> Path:
         return self.plugins_dir or self.data_dir / "plugins"
+
+    @property
+    def resolved_db_dir(self) -> Path:
+        """Where the embedded PostgreSQL keeps its data."""
+        return self.db_dir or self.data_dir / "postgres"
+
+    @property
+    def database_is_embedded(self) -> bool:
+        """Whether the engine runs PostgreSQL itself rather than connecting to yours."""
+        return not self.db_url
 
     @property
     def resolved_works_dir(self) -> Path:
@@ -213,13 +253,35 @@ class Settings(BaseSettings):
 
     @property
     def restricts_mcp_surface(self) -> bool:
-        """Whether this is a deployed service rather than a development shell."""
-        return self.mcp_profile is not None or self.resolved_mcp_tools is not None
+        """Whether this is a deployed service rather than a development shell.
+
+        The `reference` profile and an explicit tool list are deployments:
+        a corpus other agents trust. The `assistant` profile is one person's
+        own server and runs wherever they installed it.
+        """
+        return self.mcp_profile == "reference" or self.resolved_mcp_tools is not None
+
+    @property
+    def resolved_ingest_dirs(self) -> list[Path]:
+        """The folders `ingest_files` may read from; never empty."""
+        if self.ingest_dirs is None or not self.ingest_dirs.strip():
+            return [default_ingest_dir()]
+        dirs = [
+            Path(part.strip()).expanduser()
+            for part in self.ingest_dirs.split(os.pathsep)
+            if part.strip()
+        ]
+        return dirs or [default_ingest_dir()]
 
     @property
     def resolved_inference_base_url(self) -> str | None:
         """The GPU host address, honouring the deprecated embedding-only name."""
         return self.inference_base_url or self.embedding_base_url or None
+
+
+def default_ingest_dir() -> Path:
+    """Where a person drops books for the assistant to add: visible, not hidden."""
+    return Path.home() / "Documents" / "Marginalia"
 
 
 @dataclass(frozen=True)
@@ -236,7 +298,20 @@ class EnvFileResolution:
         return self.path is not None and self.path.is_file()
 
 
-def find_env_file(start: Path | None = None) -> EnvFileResolution:
+def user_env_file() -> Path:
+    """The per-user config file: ``.env`` in the data directory.
+
+    ``~/.research-engine/.env`` unless ``RE_DATA_DIR`` in the process
+    environment moves the data directory. Only the environment can move it,
+    not the file itself, since the file has to be found before it is read.
+    `research-engine config init` writes it.
+    """
+    base = os.environ.get(f"{ENV_PREFIX}DATA_DIR")
+    root = Path(base).expanduser() if base else Path.home() / ".research-engine"
+    return root / ".env"
+
+
+def find_env_file(start: Path | None = None, *, warn: bool = True) -> EnvFileResolution:
     """Locate the .env file, independent of where the process was started.
 
     ``env_file: ".env"`` in pydantic-settings resolves against the *current
@@ -251,17 +326,24 @@ def find_env_file(start: Path | None = None) -> EnvFileResolution:
     1. ``RE_ENV_FILE`` if set — explicit always wins, and a bad path is loud.
     2. The nearest ``.env`` walking up from *start*, stopping at the directory
        that holds ``pyproject.toml`` so the search cannot wander into ``$HOME``.
+    3. The per-user file, `user_env_file`. An installed engine is started by
+       an MCP client from a working directory that is never the user's, so
+       the walk-up finds nothing; this is where its settings live.
+
+    ``warn=False`` keeps the missing-file warning quiet, for a caller that
+    only needs the path and knows the command about to run will say it.
     """
     override = os.environ.get(f"{ENV_PREFIX}ENV_FILE")
     if override:
         path = Path(override).expanduser()
         if not path.is_file():
-            logger.warning(
-                "env_file_missing",
-                path=str(path),
-                detail=f"{ENV_PREFIX}ENV_FILE points at a file that does not exist; "
-                "settings fall back to environment variables and defaults.",
-            )
+            if warn:
+                logger.warning(
+                    "env_file_missing",
+                    path=str(path),
+                    detail=f"{ENV_PREFIX}ENV_FILE points at a file that does not exist; "
+                    "settings fall back to environment variables and defaults.",
+                )
             return EnvFileResolution(
                 None, f"{ENV_PREFIX}ENV_FILE={override} (missing)", explicit=True
             )
@@ -274,7 +356,12 @@ def find_env_file(start: Path | None = None) -> EnvFileResolution:
             return EnvFileResolution(candidate, f"nearest .env above {origin}")
         if (directory / "pyproject.toml").is_file():
             break
-    return EnvFileResolution(None, f"no .env found above {origin}")
+    user_file = user_env_file()
+    if user_file.is_file():
+        return EnvFileResolution(user_file.resolve(), f"user config file {user_file}")
+    return EnvFileResolution(
+        None, f"no .env found above {origin}, and no user config file at {user_file}"
+    )
 
 
 def _env_file_keys(path: Path | None) -> set[str]:
@@ -336,6 +423,8 @@ def describe_settings(
             value = "SET" if raw is not None else "unset"
         elif raw is None:
             value = "unset"
+        elif name in URL_FIELDS and raw:
+            value = _redact_url(str(raw))
         else:
             value = str(raw)
 
@@ -361,9 +450,10 @@ def check_deployment_config(settings: Settings, resolution: EnvFileResolution) -
 
     A deployed instance (one with `RE_MCP_PROFILE` or `RE_MCP_TOOLS` set) is
     one whose corpus other agents trust. Two silent fallbacks would attach it
-    to the wrong database without a word: the built-in development URL when
-    `RE_DB_URL` failed to load, and a `.env` that happened to sit above the
-    working directory. Each is a refusal here rather than a surprise later.
+    to the wrong database without a word: an empty embedded database of its
+    own when `RE_DB_URL` failed to load, and a `.env` that happened to sit
+    above the working directory. Each is a refusal here rather than a surprise
+    later.
 
     Raises:
         ConfigurationError: the service would run on a fallback.
@@ -381,8 +471,9 @@ def check_deployment_config(settings: Settings, resolution: EnvFileResolution) -
             f"working directory ({resolution.path}). Set {ENV_PREFIX}ENV_FILE to "
             f"the instance's env file so a development .env is never picked up."
         )
-    if settings.db_url == Settings.model_fields["db_url"].default:
+    if settings.database_is_embedded:
         raise ConfigurationError(
-            f"A deployed MCP profile is pointed at the built-in development "
-            f"database. Set {ENV_PREFIX}DB_URL in the instance's env file."
+            f"A deployed MCP profile has no {ENV_PREFIX}DB_URL and would start an "
+            f"empty embedded database of its own. Set {ENV_PREFIX}DB_URL in the "
+            f"instance's env file."
         )
