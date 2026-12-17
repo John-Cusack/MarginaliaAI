@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.6.3 — unreleased
+## 0.6.3 — 2026-12-17
 
 ### The README's install works as written, wherever it is followed
 
