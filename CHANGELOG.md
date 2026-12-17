@@ -24,6 +24,9 @@
 - The embedding model is downloaded once. transformers fetched a second copy
   in another format in the background, 2.3 GB that nothing read. A cache that
   already holds both keeps them; they are harmless.
+- `ingest_files` says when the system refused access to the books folder, and
+  where to allow it. It reported an empty folder, which is what a Mac user who
+  clicked "Don't Allow" would have been told.
 - The Quick Start starts from a computer with nothing installed: how to get
   `uv` on each system, how much disk it takes, and what to do when the command
   is not found. Plugin instructions cover `uv`.

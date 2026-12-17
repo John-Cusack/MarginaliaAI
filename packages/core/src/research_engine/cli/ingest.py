@@ -45,10 +45,18 @@ async def _ingest(sources: list[Path], plugin: str | None, concurrency: int):
         IngestRefused,
     )
     from research_engine.modules.requirements import (
+        access_fix,
+        access_refused,
         describe_missing,
         files_under,
         missing_support,
     )
+
+    refused = access_refused(sources)
+    if refused is not None:
+        console.print(f"[red]This computer did not let the engine open {escape(str(refused))}.[/red]")
+        console.print(access_fix())
+        raise typer.Exit(code=1)
 
     # Before the database is touched: which of these files cannot be parsed
     # by this install, said once per extra rather than once per file.

@@ -12,7 +12,12 @@ import structlog
 from research_engine.domain.errors import EmbeddingUnavailable, EmbeddingUnsupported
 from research_engine.mcp.errors import envelope, failed
 from research_engine.mcp.remedies import extra_remedy, remedy_for
-from research_engine.modules.requirements import files_under, missing_support
+from research_engine.modules.requirements import (
+    access_fix,
+    access_refused,
+    files_under,
+    missing_support,
+)
 from research_engine.services.ingestion.jobs import get_ingest_jobs, next_step, run_report
 
 logger = structlog.get_logger()
@@ -92,6 +97,14 @@ async def handler(
                     "folder there can be added), or to add their folder to "
                     "RE_INGEST_DIRS in the settings file and restart the server."
                 ),
+            )
+        refused = access_refused(given)
+        if refused is not None:
+            return envelope(
+                "access_refused",
+                f"This computer did not let the server open {refused}. Nothing was added.",
+                {"path": str(refused)},
+                fix=access_fix(),
             )
         absent = [str(p) for p in given if not p.exists()]
         if absent:

@@ -65,7 +65,8 @@ run `research-engine models pull` later.
 its tools, and the agent is told what the corpus holds, which at this point is
 nothing. To add books, drop them in `~/Documents/Marginalia` (the folder
 `config init` creates and names in `RE_INGEST_DIRS`) and ask the assistant to
-add them: its `ingest_files` tool reads from that folder and nowhere else,
+add them. On a Mac, macOS may ask then whether Claude can open your Documents
+folder; allow it. Its `ingest_files` tool reads from that folder and nowhere else,
 reports each file, and for a book returns within seconds while the vectors
 are computed, with `ingest_status` for progress. `research-engine ingest
 <file-or-folder>` does the same from a terminal, from anywhere. Run
@@ -117,7 +118,7 @@ by keyword only, because PyTorch is no longer built for them; point
 `RE_INFERENCE_BASE_URL` at another computer running `research-engine
 embed-server`, with `RE_EMBEDDING_PROVIDER=remote_api`, for search by meaning.
 
-On macOS and Linux it listens on a Unix
+On macOS and Linux the database listens on a Unix
 socket and on no network port at all; on Windows it listens on 127.0.0.1
 only, so nothing is reachable from another computer. pip downloads the
 binaries, not a browser, so macOS does not quarantine them and Gatekeeper

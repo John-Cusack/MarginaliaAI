@@ -8,6 +8,9 @@ suffix, with the install line.
 
 from __future__ import annotations
 
+import os
+import stat
+import sys
 from dataclasses import dataclass
 from importlib.util import find_spec
 from typing import TYPE_CHECKING
@@ -65,6 +68,37 @@ def files_under(paths: Iterable[Path]) -> list[Path]:
         elif path.is_dir():
             found.extend(p for p in sorted(path.rglob("*")) if p.is_file())
     return found
+
+
+def access_refused(paths: Iterable[Path]) -> Path | None:
+    """The first file or folder the system will not let this program open, if any.
+
+    Walking a folder skips what it may not read, so a refusal looks like an
+    empty folder. macOS guards Documents, where the books folder is, and asks
+    the person once; after "Don't Allow" that is what everyone would be told.
+    """
+    for path in paths:
+        try:
+            if stat.S_ISDIR(os.stat(path).st_mode):
+                os.scandir(path).close()
+            else:
+                path.open("rb").close()
+        except PermissionError:
+            return path
+        except OSError:
+            continue  # absent or odd: that has its own message
+    return None
+
+
+def access_fix() -> str:
+    """Where the person allows it, on this system."""
+    if sys.platform == "darwin":
+        return (
+            "Open System Settings > Privacy & Security > Files and Folders, allow the app "
+            "that runs this (Claude, or your terminal) to use the Documents folder, then "
+            "quit and reopen it."
+        )
+    return "Give your user account permission to read it, then try again."
 
 
 def missing_support(files: Iterable[Path]) -> dict[str, Requirement]:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
@@ -219,6 +220,34 @@ class TestIngestFiles:
         assert result["error"]["fix"].startswith(
             'python -m pip install "marginalia-ai[local-inference]"'
         )
+        assert orchestrator.calls == []
+
+    @pytest.mark.asyncio
+    @pytest.mark.skipif(
+        os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+        reason="chmod refuses nobody here",
+    )
+    @pytest.mark.parametrize("given", ["folder", "file"])
+    async def test_a_folder_the_system_will_not_open_is_not_called_empty(
+        self, tmp_path, inbox, given, monkeypatch
+    ) -> None:
+        """What a Mac does after "Don't Allow" on the Documents folder."""
+        from research_engine.modules import requirements
+
+        monkeypatch.setattr(requirements.sys, "platform", "darwin")
+        runs = FakeRuns()
+        orchestrator = FakeOrchestrator(runs)
+        container = _container(tmp_path, orchestrator, runs)
+        path = inbox if given == "folder" else inbox / "republic.txt"
+
+        inbox.chmod(0)
+        try:
+            result = await ingest_files.handler(container, paths=[str(path)])
+        finally:
+            inbox.chmod(0o755)
+
+        assert result["error"]["code"] == "access_refused"
+        assert "Files and Folders" in result["error"]["fix"]
         assert orchestrator.calls == []
 
     @pytest.mark.asyncio
