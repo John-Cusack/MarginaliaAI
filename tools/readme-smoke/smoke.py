@@ -11,7 +11,8 @@ the locked dependencies of a checkout; this runs against whatever PyPI serves
 today, on the Python and platform given, which is what a new person gets.
 
 Everything goes under ``--work``, the home directory included. The search
-models are not downloaded, so searches here match keywords.
+models are not downloaded, so searches here match keywords. ``--models``
+downloads them, 4.3 GB, and searches by meaning with both.
 
 Standard library only: it must run before anything is installed.
 """
@@ -26,11 +27,15 @@ import queue
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 WINDOWS = os.name == "nt"
 INTEL_MAC = sys.platform == "darwin" and platform.machine() == "x86_64"
 QUOTE = "Fog signals were sounded by hand every ninety seconds"
+OTHER = "The dough rested overnight beneath a damp linen cloth"
+# Shares no word with QUOTE, so only its meaning can find it.
+MEANING = "warning ships about the coast in bad weather"
 
 # Python imports this by name at startup. A hung server then shows where every
 # thread is, in the job's log, without anything installed to look inside it.
@@ -52,6 +57,41 @@ def check(condition: object, message: str) -> None:
     if not condition:
         raise SystemExit(f"FAILED: {message}")
     print(f"ok: {message}", flush=True)
+
+
+def output(*command: str) -> list[str]:
+    done = subprocess.run(command, stdout=subprocess.PIPE, text=True, timeout=300)
+    return [line.strip() for line in done.stdout.splitlines() if line.strip()]
+
+
+def check_nothing_prompts(installed: Path) -> None:
+    """What makes a firewall, Gatekeeper or SmartScreen ask, while the server runs.
+
+    A firewall asks about a port open to other computers. The other two ask
+    about files a browser marked as downloaded. The README says there is
+    neither; this looks.
+    """
+    if WINDOWS:
+        shell = ("powershell", "-NoProfile", "-Command")
+        ports = output(
+            *shell,
+            "$ids = (Get-Process postgres).Id; Get-NetTCPConnection -State Listen | "
+            "Where-Object { $ids -contains $_.OwningProcess } | ForEach-Object LocalAddress",
+        )
+        check(ports and set(ports) <= {"127.0.0.1", "::1"}, f"the database is local only: {ports}")
+        marked = output(
+            *shell,
+            f"Get-ChildItem -Recurse -File -Include *.exe,*.dll,*.pyd '{installed}' | "
+            "Get-Item -Stream Zone.Identifier -ErrorAction SilentlyContinue | "
+            "ForEach-Object FileName",
+        )
+        check(not marked, "SmartScreen has nothing to ask about: no file is marked")
+    elif sys.platform == "darwin":
+        check(output("pgrep", "-x", "postgres"), "the database is running")
+        ports = output("lsof", "-nP", "-iTCP", "-sTCP:LISTEN", "-a", "-c", "postgres", "-Fn")
+        check(not ports, f"the database opens no network port: {ports}")
+        marked = output("find", str(installed), "-xattrname", "com.apple.quarantine")
+        check(not marked, "Gatekeeper has nothing to ask about: no file is quarantined")
 
 
 class Server:
@@ -104,9 +144,10 @@ class Server:
                 return message["result"]
 
     def call(self, tool: str, arguments: dict) -> dict:
+        started = time.monotonic()
         result = self.request("tools/call", {"name": tool, "arguments": arguments})
         text = result["content"][0]["text"]
-        print(f"{tool}: {text[:400]}", flush=True)
+        print(f"{tool}, {time.monotonic() - started:.1f} s: {text[:400]}", flush=True)
         return json.loads(text)
 
     def close(self) -> None:
@@ -125,6 +166,7 @@ def main() -> None:
     parser.add_argument("wheel", type=Path)
     parser.add_argument("--python", default="3.13")
     parser.add_argument("--work", type=Path, required=True)
+    parser.add_argument("--models", action="store_true", help="download and use the real models")
     args = parser.parse_args()
 
     work = args.work.resolve()
@@ -137,7 +179,9 @@ def main() -> None:
     }
     env = {k: v for k, v in uv_env.items() if not k.startswith("RE_")}
     env.update(HOME=str(home), USERPROFILE=str(home), HF_HOME=str(work / "hf"))
-    env.update(APPDATA=str(home / "AppData" / "Roaming"), HF_HUB_OFFLINE="1")
+    env.update(APPDATA=str(home / "AppData" / "Roaming"))
+    if not args.models:
+        env["HF_HUB_OFFLINE"] = "1"
     environment = work / "tools" / "marginalia-ai"
     python = environment / ("Scripts/python.exe" if WINDOWS else "bin/python")
     engine = str(work / "bin" / ("research-engine.exe" if WINDOWS else "research-engine"))
@@ -151,7 +195,7 @@ def main() -> None:
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=600,
+            timeout=1500,
         )
         print(done.stdout, flush=True)
         check(done.returncode == 0, f"{Path(command[0]).stem} {' '.join(command[1:3])} exits 0")
@@ -172,12 +216,19 @@ def main() -> None:
     run(engine, "mcp-config", "--write")
     config = next(home.rglob("claude_desktop_config.json"))
     entry = json.loads(config.read_text(encoding="utf-8"))["mcpServers"]["research-engine"]
-    run(engine, "doctor", "--quick", "--no-corpus")
+    if args.models:
+        run(engine, "models", "pull")
+        run(engine, "doctor", "--no-corpus", "--verbose")  # times an embedding
+        # The default on a CPU is to skip this one; with a GPU it runs.
+        env["RE_RERANKER_PROVIDER"] = "local_bge"
+    else:
+        run(engine, "doctor", "--quick", "--no-corpus")
 
     say("a book in the folder, added and found through the server")
     folder = home / "Documents" / "Marginalia"
     check(folder.is_dir(), "config init made the folder for books")
-    subprocess.run([str(python), "-c", MAKE_PDF, str(folder / "lighthouse.pdf"), QUOTE], check=True)
+    for name, text in (("lighthouse.pdf", QUOTE), ("bread.pdf", OTHER)):
+        subprocess.run([str(python), "-c", MAKE_PDF, str(folder / name), text], check=True)
     (work / "stacks").mkdir()
     (work / "stacks" / "sitecustomize.py").write_text(STACKS, encoding="utf-8")
     server = Server(entry, {**env, "PYTHONPATH": str(work / "stacks")})
@@ -193,12 +244,22 @@ def main() -> None:
     )
 
     added = server.call("ingest_files", {"paths": [str(folder)], "wait_seconds": 110})
-    check(added["status"] == "ok" and added["totals"]["added"] == 1, "the PDF is added")
+    check(added["status"] == "ok" and added["totals"]["added"] == 2, "the PDFs are added")
     found = server.call("find_passages", {"query": "fog signals ninety seconds", "k": 1})
     check(QUOTE in " ".join(found["hits"][0]["text"].split()), "a search finds its text")
     check(server.call("verify_quote", {"text": QUOTE})["verified"], "a true quotation verifies")
     wrong = QUOTE.replace("by hand", "by steam")
     check(not server.call("verify_quote", {"text": wrong})["verified"], "an altered one does not")
+
+    if args.models:
+        check(added["totals"]["passages_without_vectors"] == 0, "every passage has its vector")
+        for _ in range(2):  # the first loads the reranker, the second is what a search costs
+            found = server.call("find_passages", {"query": MEANING, "k": 2})
+        check(not found.get("degraded"), "both models answer the search")
+        check(QUOTE in " ".join(found["hits"][0]["text"].split()), "meaning alone finds the text")
+
+    say("what would make the system ask permission")
+    check_nothing_prompts(environment)
 
     say("db stop, with the server still running")
     check("Stopped the embedded PostgreSQL" in run(engine, "db", "stop"), "the database stops")
