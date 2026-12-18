@@ -309,6 +309,19 @@ class PGPassageRepo:
         by_id = {row.id: self._to_domain(row) for row in rows}
         return [by_id[pid] for pid in passage_ids if pid in by_id]
 
+    async def count_by_documents(self, document_ids: list[UUID]) -> dict[UUID, int]:
+        """Passage counts for these documents, in one query; absent means zero."""
+        if not document_ids:
+            return {}
+        stmt = (
+            sa.select(passages.c.document_id, sa.func.count())
+            .where(passages.c.document_id.in_(document_ids))
+            .group_by(passages.c.document_id)
+        )
+        async with self._engine.connect() as conn:
+            rows = (await conn.execute(stmt)).all()
+        return {row[0]: row[1] for row in rows}
+
     async def get_by_document(self, document_id: UUID) -> list[Passage]:
         async with self._engine.connect() as conn:
             result = await conn.execute(

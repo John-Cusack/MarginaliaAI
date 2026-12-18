@@ -119,9 +119,7 @@ async def test_reranking_actually_reorders_when_it_works():
         SearchQuery(text="mishpat", k=3, rerank=True)
     )
 
-    assert [h.passage_id for h in working.hits] != [
-        h.passage_id for h in degraded.hits
-    ]
+    assert [h.passage_id for h in working.hits] != [h.passage_id for h in degraded.hits]
 
 
 class RecordingReranker:
@@ -214,3 +212,106 @@ async def test_query_while_the_server_is_down_still_answers():
 
     assert len(result.hits) == 3
     assert result.degraded == ["rerank_unavailable"]
+
+
+# --- no embedding at all ------------------------------------------------------
+
+
+class NoEmbedding:
+    """Neither the local model nor a host: every embed call raises."""
+
+    model_name, model_version, dim = "BAAI/bge-m3", "1.0", 1024
+
+    async def embed(self, text):
+        raise EmbeddingUnavailable("Local embedding support is not installed.")
+
+
+class KeywordOnlyPassages(FakePassages):
+    def __init__(self) -> None:
+        super().__init__()
+        self.vector_calls = 0
+
+    async def vector_search(self, *args):
+        self.vector_calls += 1
+        return await super().vector_search(*args)
+
+
+@pytest.mark.asyncio
+async def test_without_embedding_a_hybrid_search_answers_from_keywords():
+    """A base install, or a GPU host that is down with no local fallback.
+
+    Keyword matching alone is a worse answer than fusion and a far better one
+    than an error, and `degraded` says which the caller got.
+    """
+    passages = KeywordOnlyPassages()
+    service = HybridSearchService(
+        passages=passages, embedding=NoEmbedding(), reranker=ReversingReranker()
+    )
+
+    result = await service.find_passages(SearchQuery(text="mishpat", k=3, rerank=False))
+
+    assert len(result.hits) == 3
+    assert result.degraded == ["embedding_unavailable"]
+    assert passages.vector_calls == 0
+    assert all(hit.score_breakdown.vector is None for hit in result.hits)
+
+
+@pytest.mark.asyncio
+async def test_without_embedding_reranking_still_applies_to_the_keyword_hits():
+    service = HybridSearchService(
+        passages=FakePassages(), embedding=NoEmbedding(), reranker=ReversingReranker()
+    )
+
+    result = await service.find_passages(SearchQuery(text="mishpat", k=3, rerank=True))
+
+    assert result.degraded == ["embedding_unavailable"]
+    assert [hit.passage_id for hit in result.hits] == list(reversed(IDS))[:3]
+
+
+@pytest.mark.asyncio
+async def test_both_halves_down_reports_both():
+    service = HybridSearchService(
+        passages=FakePassages(), embedding=NoEmbedding(), reranker=DeadReranker()
+    )
+
+    result = await service.find_passages(SearchQuery(text="mishpat", k=3, rerank=True))
+
+    assert result.degraded == ["embedding_unavailable", "rerank_unavailable"]
+    assert len(result.hits) == 3
+
+
+@pytest.mark.asyncio
+async def test_a_vector_only_search_has_nothing_to_fall_back_to():
+    from research_engine.domain.common import FusionMode
+
+    service = _service(ReversingReranker())
+    service._embedding = NoEmbedding()  # noqa: SLF001
+
+    with pytest.raises(EmbeddingUnavailable):
+        await service.find_passages(
+            SearchQuery(text="mishpat", k=3, fusion_mode=FusionMode.vector_only)
+        )
+
+
+@pytest.mark.asyncio
+async def test_each_degraded_marker_comes_with_a_note_saying_why():
+    """The marker says quality dropped; the note says what restores it."""
+    service = HybridSearchService(
+        passages=FakePassages(), embedding=NoEmbedding(), reranker=DeadReranker()
+    )
+
+    result = await service.find_passages(SearchQuery(text="mishpat", k=3, rerank=True))
+
+    assert result.degraded == ["embedding_unavailable", "rerank_unavailable"]
+    assert result.notes == [
+        "Keyword matching only: Local embedding support is not installed.",
+        "Not reranked: gpu-host is asleep",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_full_search_has_no_notes():
+    result = await _service(ReversingReranker()).find_passages(
+        SearchQuery(text="mishpat", k=3, rerank=True)
+    )
+    assert result.notes == []

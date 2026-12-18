@@ -16,11 +16,20 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncEngine
 
 
-def migration_config() -> Config:
-    """Build an Alembic config that works inside an installed wheel."""
+def migration_config(db_url: str | None = None, *, quiet: bool = False) -> Config:
+    """Build an Alembic config that works inside an installed wheel.
+
+    ``db_url`` names the database to migrate. Without it, ``env.py`` resolves
+    one from settings, starting the embedded server when that is the mode.
+    ``quiet`` keeps Alembic's per-revision INFO lines off stderr, for the
+    upgrade that runs unasked whenever the embedded server opens.
+    """
     ini = Path(__file__).with_name("alembic.ini")
     config = Config(str(ini))
     config.set_main_option("script_location", str(ini.parent))
+    if db_url is not None:
+        config.attributes["db_url"] = db_url
+    config.attributes["quiet"] = quiet
     return config
 
 
@@ -51,6 +60,6 @@ async def require_current_schema(engine: AsyncEngine) -> None:
     expected_label = ", ".join(sorted(expected))
     raise ConfigurationError(
         f"Database schema is at {current_label}; this installation expects "
-        f"{expected_label}. Run `research-engine db upgrade` with the same "
-        "RE_DB_URL, then retry."
+        f"{expected_label}. Run `research-engine db upgrade` against the same "
+        "database, then retry."
     )

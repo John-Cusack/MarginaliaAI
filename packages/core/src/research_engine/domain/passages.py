@@ -166,3 +166,8 @@ class SearchResult(BaseModel):
     #: today's hits against last week's deserves to know which they are looking
     #: at rather than inferring it from a mood.
     degraded: list[str] = Field(default_factory=list)
+    #: One sentence per entry in `degraded`, in the same order: why that stage
+    #: was skipped and what would restore it ("run `research-engine models
+    #: pull`", "the GPU host is asleep"). A marker says that quality dropped; a
+    #: note says what to do about it, which is what the agent relays.
+    notes: list[str] = Field(default_factory=list)

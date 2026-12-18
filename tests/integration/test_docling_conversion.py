@@ -28,13 +28,13 @@ _SEPARATOR = "\n\n"
 def pdf(tmp_path_factory) -> Iterator[Path]:
     """A multi-page PDF with headings, so there is structure to recover.
 
-    `fitz` is already a dependency — `_pdf_page_count` and `_pdf_has_text` both
+    `pymupdf` is already a dependency — `_pdf_page_count` and `_pdf_has_text` both
     use it — so this costs no new package.
     """
-    import fitz
+    import pymupdf
 
     path = tmp_path_factory.mktemp("docling") / "synthetic.pdf"
-    doc = fitz.open()
+    doc = pymupdf.open()
     for number in range(1, PAGES + 1):
         page = doc.new_page()
         if number % 6 == 1:

@@ -20,6 +20,7 @@ from sqlalchemy.dialects import postgresql
 from research_engine.adapters.storage.postgres.repositories.passages import (
     build_candidate_stmt,
 )
+from research_engine.domain.errors import EmbeddingUnavailable
 from research_engine.domain.passages import SearchFilters, SearchQuery
 from research_engine.plugins.registry import PluginRegistry
 from research_engine.services.search.hybrid import HybridSearchService
@@ -82,6 +83,27 @@ async def test_an_unfiltered_search_leaves_containers_out():
     assert passages.keyword_kwargs == {"exclude_document_types": ["letter_collection"]}
     assert passages.candidate_filters is None, "no full-corpus candidate scan"
     assert result.applied_filters == {"exclude_document_types": ["letter_collection"]}
+
+
+async def test_a_keyword_only_answer_leaves_containers_out_too():
+    """Without the embedding model the search falls back to keywords alone."""
+
+    class NoEmbedding(FakeEmbedding):
+        async def embed(self, text):
+            raise EmbeddingUnavailable("the model is not downloaded")
+
+    passages = RecordingPassages()
+    service = HybridSearchService(
+        passages=passages,
+        embedding=NoEmbedding(),
+        reranker=None,
+        get_unsearchable_types=lambda: ["letter_collection"],
+    )
+    result = await service.find_passages(SearchQuery(text="Geneva", k=3, rerank=False))
+
+    assert passages.keyword_kwargs == {"exclude_document_types": ["letter_collection"]}
+    assert passages.vector_kwargs == {}, "no vector search without a vector"
+    assert result.degraded == ["embedding_unavailable"]
 
 
 async def test_naming_a_container_type_searches_it():

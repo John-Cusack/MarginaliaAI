@@ -5,13 +5,10 @@ from __future__ import annotations
 import asyncio
 import os
 from dataclasses import dataclass
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import sqlalchemy as sa
 import structlog
-
-import research_engine
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncEngine
@@ -91,26 +88,12 @@ async def ensure_test_database(url: str) -> bool:
 
 def _run_migrations(url: str) -> None:
     from alembic import command
-    from alembic.config import Config
 
-    ini = (
-        Path(research_engine.__file__).parent
-        / "adapters/storage/postgres/migrations/alembic.ini"
+    from research_engine.adapters.storage.postgres.migrations.runner import (
+        migration_config,
     )
-    config = Config(str(ini))
-    config.set_main_option("script_location", str(ini.parent))
 
-    # env.py builds its engine from `load_settings().db_url`, so the target is
-    # selected through the environment rather than the Alembic config.
-    previous = os.environ.get("RE_DB_URL")
-    os.environ["RE_DB_URL"] = url
-    try:
-        command.upgrade(config, "head")
-    finally:
-        if previous is None:
-            os.environ.pop("RE_DB_URL", None)
-        else:
-            os.environ["RE_DB_URL"] = previous
+    command.upgrade(migration_config(url), "head")
 
 
 def _safe(url: str) -> str:

@@ -38,6 +38,213 @@ Core changes it rests on:
   collapsed Docling-sectioned books, such as the Faraday volumes, to one root.
 - `extraction run` takes `--model` and `--exclude-range`.
 
+## 0.6.3 — 2026-12-17
+
+### The README's install works as written, wherever it is followed
+
+- The install resolves on Python 3.14: the limit on `lxml` excluded every
+  release with a prebuilt 3.14 wheel, and `uv` picks 3.14 on a computer that
+  has no Python.
+- Macs with an Intel processor can install. PyTorch is no longer built for
+  them, so `local-inference` adds nothing there; ingestion stores text for
+  keyword search instead of refusing, and every message says why and how to use
+  another computer for search by meaning.
+- While serving, only the MCP protocol can use standard input and output. The
+  file descriptors are reserved at startup; anything else that prints goes to
+  standard error, and anything else that reads finds nothing. A current pymupdf
+  printed a deprecation notice into the stream during the first PDF. On Windows
+  the server stopped answering for good at the first `ingest_files`, because
+  loading PyTorch waited on the pipe the server was already reading.
+- Install hints name a command that works on the installation in front of you.
+  After `uv tool install` there is no pip to run, and naming only the new piece
+  would remove the old ones, so the hint restates the whole install: extras,
+  plugins, version pin and Python. pipx and pip installs get theirs.
+- The embedding model is downloaded once. transformers fetched a second copy
+  in another format in the background, 2.3 GB that nothing read. A cache that
+  already holds both keeps them; they are harmless.
+- `ingest_files` says when the system refused access to the books folder, and
+  where to allow it. It reported an empty folder, which is what a Mac user who
+  clicked "Don't Allow" would have been told.
+- The Quick Start starts from a computer with nothing installed: how to get
+  `uv` on each system, how much disk it takes, and what to do when the command
+  is not found. Plugin instructions cover `uv`.
+- CI follows those steps on Linux (x86_64 and ARM), macOS (Apple silicon and
+  Intel) and Windows with the dependencies PyPI serves that day, up to
+  searching a PDF and verifying a quotation through the MCP server.
+
+### Stop it, find it, remove it
+
+- `research-engine db stop` stops the embedded PostgreSQL now, for an
+  uninstall or a move of its folder; it names the engine processes that still
+  hold the server, and leaves a server you run yourself alone.
+- `research-engine config paths` prints where this installation keeps things,
+  with sizes: the settings file, the database, the models in the Hugging Face
+  cache, the ingest folders, Claude Desktop's config and the log file Claude
+  Desktop writes this server's output to.
+- The README gains the platforms the database wheel runs on and what to
+  expect from macOS and Windows on first start, a table of where things
+  live, where the log is, and an uninstall section. The CI now starts a fresh
+  embedded database and migrates it on Linux, macOS and Windows on every
+  change.
+- Two runtime messages that named scripts of the source checkout
+  (`scripts/load_versification.py`, `scripts/backfill_words.py`) now point at
+  the maintainer's corpus setup instead. `docs/pypi-readiness.md` is marked as
+  the historical review it is, and `docs/corpus-setup.md` as the maintainer's
+  guide to the reference Bible corpus.
+
+### The agent adds books, sees what is there, and is told what fixes what
+
+- `ingest_files` adds files by path over MCP, from the folders `RE_INGEST_DIRS`
+  names (default `~/Documents/Marginalia`, created by `config init`) and
+  nowhere else: a path outside, or a symlink out, is refused with the folder
+  to use. Files whose format needs an extra are reported with the install
+  line instead of failing one by one. The run starts in the server and the
+  call waits up to `wait_seconds` (25 by default); a run still going returns
+  `status: running`, a run id and `next`, the sentence to tell the user.
+  `ingest_status` follows a run by id, live or from `ingestion_runs`, and
+  lists recent runs without one. Every file gets a line: `added`,
+  `already_in_corpus`, `failed` with its reason and fix, or `unsupported`.
+- `list_documents` pages through the corpus (title, type, language, source,
+  author, when added, passage count) with a title/filename substring filter;
+  `get_document` now returns metadata, passage count and the outline by
+  default, and the passages or full text only on request. `plugins_status`
+  lists installed plugins with state, version, whether this server loaded
+  them, and for an idle one the terminal command that enables it.
+- Every error envelope may carry `fix`: the one command or setting that
+  changes it, from a central map (`mcp/remedies.py`): the install line for a
+  missing extra, `models pull` for a missing model, the host command for a
+  sleeping GPU host, the settings file for a configuration error, the
+  approval commands for a plugin permission. `unknown_tool` names the profile
+  in force and the installed plugins that are not running. The
+  `PermissionDenied` text now says how approval works (`plugin enable`
+  approves the manifest) instead of pointing at a `plugin.yaml` section.
+- A new `assistant` profile (`RE_MCP_PROFILE=assistant`, written by `config
+  init`): the eleven `reference` tools plus `list_documents`, `ingest_files`,
+  `ingest_status` and `plugins_status`, with every enabled plugin's tools
+  passing through. It runs on the embedded database; only `reference` and an
+  explicit tool list arm the deployment guard.
+- `serve` logs one warning per installed plugin that is not running, with the
+  reason and the command; an empty `plugin list` names the published plugins
+  and how to install one; the doctor, the server log, `plugins_status` and
+  the unknown-tool hint share one source for those remedies.
+- The server instructions describe the ingest folders, the discovery tools,
+  the `fix` field and the profile in force.
+
+### The models explain themselves, and fit a laptop
+
+- A search never downloads a model. Until `BAAI/bge-m3` is on disk, hybrid
+  searches answer from keyword matching with `degraded:
+  ["embedding_unavailable"]` and a `notes` entry naming `research-engine
+  models pull`; bulk work (ingest, backfill, reindex) may download it, and
+  logs the size first. `research-engine models pull` fetches both models on
+  purpose and `models status` reports what is on disk and the accelerator;
+  `config init` offers the download at a terminal.
+- Search results carry `notes`: one sentence per `degraded` marker saying
+  why that stage was skipped and what restores it. The MCP instructions tell
+  the agent to relay it.
+- Reranking is bounded. With the provider left at its default and no GPU or
+  Apple accelerator, the local cross-encoder is skipped (measured: 48.8 s of a
+  49.1 s search on a CPU) and the result says so; an explicit
+  `RE_RERANKER_PROVIDER=local_bge` runs it anyway. A rerank slower than
+  `RE_RERANKER_TIMEOUT` is abandoned for that search. The model loads outside
+  the timeout, so a slow first load never disables reranking.
+- The local adapters run every encode on one worker thread instead of one per
+  ingest worker, honour `RE_EMBEDDING_BATCH_SIZE` as the encode batch, and
+  lower torch's thread count to the physical cores when it exceeds them.
+- `research-engine doctor` checks the installation before the corpus: Python,
+  each extra, the settings file, the API key, whether the database starts and
+  its schema is current, the inference host or the models on disk and the
+  accelerator, one timed embed with passages per minute and the time for a
+  300-page book, and installed plugins that are not running. `--quick` skips
+  the timed embed, `--no-install` and `--no-corpus` select a section.
+- `research-engine ingest` says before opening the database which of the
+  given files need an extra that is not installed (`.pdf` without
+  `documents`, Office files without `document-ai`), shows a determinate
+  progress bar, and names each failed file with its reason. A document's text
+  and passages commit before the first vector is computed and each batch of
+  vectors commits on its own, so an interrupted ingest leaves a
+  keyword-searchable document that `embeddings backfill` completes; the log
+  gives an estimate after the first batch.
+
+### An install that starts, and connects
+
+- The local embedding and reranking models are built the first time a text
+  needs them, not when the server starts. A base install (no
+  `local-inference` extra) now reaches the MCP handshake, serves every tool
+  that needs no model, and answers hybrid searches from keyword matching with
+  `degraded: ["embedding_unavailable"]`; the search that needed the model
+  reports the extra to install. Every command starts in about a second
+  instead of nine. Bulk commands (`ingest`, `embeddings backfill`, `reindex
+  chunks`) still check the embedder before doing any work.
+- `research-engine config init` writes the per-user settings file
+  `~/.research-engine/.env` (`RE_DATA_DIR` moves it), asking for the
+  Anthropic API key at a terminal. Settings resolution reads that file after
+  `RE_ENV_FILE` and the walk-up from the working directory, so an engine
+  started by an MCP client from an unrelated directory finds its settings.
+- `research-engine mcp-config` prints the client entry for this installation,
+  with the console script's absolute path and the resolved env file pinned;
+  `--write` adds it to Claude Desktop's config file (backing up the old one),
+  `--client claude-code` prints the `claude mcp add-json` command.
+- The server sends MCP `instructions`: what the corpus is and how much it
+  holds, that an empty one needs `research-engine ingest` in a terminal, what
+  `degraded` and the error envelope mean, and which plugins are enabled.
+- A `ConfigurationError` from any command prints as one `error:` line, not a
+  traceback. Logging is configured for every command, not only `serve`, so
+  `RE_LOG_LEVEL` applies everywhere; pretty logs carry no colour codes when
+  stderr is not a terminal; the automatic schema upgrade of the embedded
+  server no longer prints a line per migration; the `settings_loaded` debug
+  line no longer opens every command's output. `config show` masks the
+  password in `RE_DB_URL`.
+- The READMEs recommend one install line,
+  `uv tool install "marginalia-ai[local-inference,documents]"`, and state the
+  Python requirement and what the extras download.
+
+### PostgreSQL comes with the install
+
+- With `RE_DB_URL` unset, the engine runs its own PostgreSQL from the
+  `embedded-postgres` wheel (PostgreSQL 18 with `vector`, `pg_trgm` and
+  `ltree`) under `RE_DB_DIR`, default `~/.research-engine/postgres`. The first
+  command that needs the database creates the cluster and brings the schema to
+  the packaged head; every engine process on the machine shares the server,
+  which stops when the last one exits and idles at about 30 MB.
+  `pip install marginalia-ai` then `research-engine serve` is a complete
+  install. Design and measurements: `docs/design/embedded-database-backend.md`.
+- `RE_DB_URL` keeps its meaning and is now the one way to reach a server you
+  run: the Docker container under `tools/dev-postgres`, or one on another
+  machine. **Its development default is gone.** A checkout whose `.env` relied
+  on it must set `RE_DB_URL` now, or the next command starts an empty embedded
+  database instead of connecting to the Docker one. A deployed MCP profile
+  without `RE_DB_URL` is refused, as the development default was.
+- `research-engine status` and `research-engine config show` say which mode is
+  in use and where the data lives.
+- `backup create` and `backup restore` use the bundled `pg_dump` and
+  `pg_restore` for the embedded server, and for yours when none is on `PATH`.
+  `restore` passes `--no-owner --no-privileges`, so an archive from one server
+  restores into another, and skips the archive's `uuid-ossp` entries, which the
+  dev container created and nothing used; `tools/dev-postgres/init.sql` no
+  longer creates it.
+
+### A reference server for agents, and safer deployed instances
+
+- `RE_MCP_PROFILE=reference` makes `serve` list and answer only the read-only
+  tools: `find_passages`, `get_document`, `get_passage_context`, `similar_to`,
+  `get_document_outline`, `read_node`, `locate_passage`,
+  `list_available_filters`, `corpus_stats`, `verify_quote` and `citations`.
+  `RE_MCP_TOOLS` (comma-separated) is an allowlist on its own, or narrows a
+  profile; it never widens one. Pack tools are held to the same list, and
+  `ingest_execute` cannot dispatch past it.
+- With either set, settings refuse to load from a `.env` found by walking up
+  from the working directory (set `RE_ENV_FILE`), from a missing `RE_ENV_FILE`,
+  or onto the built-in development database URL. A deployed instance must set
+  `RE_MCP_PROFILE` in its launching command's own environment, not only in the
+  env file, so a missing or moved env file still trips the guard; see
+  `docs/reference-instance.md`. A blank `RE_MCP_TOOLS=` counts as unset.
+- When the embed server runs on the same machine and bulk work would start it,
+  a query that finds it down starts it in the background, and the remote clients' circuit breakers reset
+  once it is warm. See `docs/gpu-embed-host.md`.
+- `backup create` and `backup restore` pass the database password in
+  `PGPASSWORD` instead of argv, and a failed restore now exits 1.
+
 ### GPU embed server idles at zero instead of holding the card
 
 `research-engine embed-server` takes `--idle-exit-after` (default 900 s) and
