@@ -170,6 +170,9 @@ async def _reindex(
         raise typer.Exit(code=1) from exc
     container = await build_container(settings)
     try:
+        # Build the lazily loaded embedder now: a missing extra stops here,
+        # before any passage is deleted.
+        container.inference.ensure_bulk_ready()
         service = ReindexService(
             container.engine,
             container.passages,

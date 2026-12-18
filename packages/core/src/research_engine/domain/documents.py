@@ -69,4 +69,6 @@ class DocumentFilter(BaseModel):
     date_end: datetime | None = None
     language: str | None = None
     source_pattern: str | None = None
+    #: Case-insensitive substring of the title or the source path.
+    title_pattern: str | None = None
     metadata: dict[str, Any] | None = None

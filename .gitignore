@@ -219,3 +219,6 @@ scratch/
 #   (~/.research-engine/plugin-data/dilemma/sealed/); this is the backstop for
 #   the brief's in-repo path.
 eval/sealed/
+
+# Kindle page captures are never committed (licensed content; transient only)
+kindle-*.png

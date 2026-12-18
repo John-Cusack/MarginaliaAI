@@ -224,6 +224,8 @@ async def handler(
             # other way to know reranking was skipped, and unreranked results
             # are measurably differently ordered.
             "degraded": result.degraded,
+            # One sentence per degraded marker: why, and what restores it.
+            "notes": result.notes,
         }
     except Exception as e:
         logger.error("find_passages_error", error=str(e))

@@ -17,7 +17,11 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 import structlog
 
-from research_engine.domain.errors import EmbeddingUnavailable, describe_exception
+from research_engine.domain.errors import (
+    EmbeddingUnavailable,
+    EmbeddingUnsupported,
+    describe_exception,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -83,6 +87,9 @@ async def embed_and_store(
         await store(ids, vectors)
         outcome.embedded += len(ids)
         return outcome
+    except EmbeddingUnsupported:
+        # Not a fault to log: the caller decides what a text-only store means.
+        raise
     except EmbeddingUnavailable:
         # Halving answers memory pressure. It cannot answer a backend that is
         # not there: the same call fails identically at size 1, so retrying

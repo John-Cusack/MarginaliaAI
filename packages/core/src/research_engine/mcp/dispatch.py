@@ -13,6 +13,8 @@ from mcp import types
 
 from research_engine.mcp.catalog import ToolCatalog
 from research_engine.mcp.errors import envelope, failed
+from research_engine.mcp.profiles import packs_pass_through, resolve_tool_allowlist
+from research_engine.mcp.remedies import remedy_for, unknown_tool_envelope
 from research_engine.mcp.tools import (
     anchor_context,
     citations,
@@ -29,10 +31,14 @@ from research_engine.mcp.tools import (
     get_entity,
     get_passage_context,
     ingest_execute,
+    ingest_files,
+    ingest_status,
+    list_documents,
     list_extraction_schemas,
     list_filters,
     llm_usage,
     locate_passage,
+    plugins_status,
     provenance_of,
     query_extractions,
     read_node,
@@ -93,6 +99,8 @@ def _select_clients(handler: Any, clients: dict[str, Any]) -> dict[str, Any]:
 # All core tool modules, in the order they should appear in listings.
 CORE_TOOL_MODULES = [
     find_passages,
+    # What is in the corpus, before searching it.
+    list_documents,
     get_document,
     get_passage_context,
     similar_to,
@@ -124,6 +132,10 @@ CORE_TOOL_MODULES = [
     list_filters,
     search_sources,
     ingest_execute,
+    # Adding files by path, and following the run; which plugins are installed.
+    ingest_files,
+    ingest_status,
+    plugins_status,
     work_verify,
     work_citations,
     work_cite_entry,
@@ -146,6 +158,13 @@ CORE_TOOL_MODULES = [
 _CORE_TOOL_MAP = {module.TOOL_NAME: module for module in CORE_TOOL_MODULES}
 
 
+def _check_exposed(container: Any, tool_id: str) -> None:
+    """Refuse a tool the server's profile does not list (by its listed id)."""
+    catalog = getattr(container, "tool_catalog", None)
+    if isinstance(catalog, ToolCatalog) and not catalog.allows(tool_id):
+        raise PermissionError(f"Tool not exposed by this server's profile: {tool_id}")
+
+
 async def dispatch_tool(
     container: Any, tool_id: str, arguments: dict[str, Any] | None = None
 ) -> Any:
@@ -154,12 +173,14 @@ async def dispatch_tool(
     Shares the same handler + scoped-client machinery used by the MCP transport,
     so orchestration tools (e.g. ``ingest_execute``) can call other tools
     without going through the wire protocol. Raises ``ValueError`` for unknown
-    tool ids.
+    tool ids, and ``PermissionError`` for a tool the server's profile does not
+    expose — an orchestration tool must not reach past the listed surface.
     """
     arguments = arguments or {}
 
     core = _CORE_TOOL_MAP.get(tool_id)
     if core is not None:
+        _check_exposed(container, tool_id)
         return await core.handler(container, **arguments)
 
     registry = getattr(container, "registry", None) or getattr(container, "plugin_registry", None)
@@ -178,6 +199,7 @@ async def dispatch_tool(
                     matched_id = registered_id
                     break
         if matched_id is not None:
+            _check_exposed(container, matched_id)
             clients: dict[str, Any] = {}
             plugin_name = registry.get_tool_plugin(matched_id)
             if plugin_name and plugin_loader:
@@ -272,7 +294,8 @@ def _make_core_handler(
                            plugin=e.plugin, permission=e.permission)
             return [{"type": "text", "text": json.dumps(
                 envelope("permission_denied", str(e),
-                         {"plugin": e.plugin, "permission": e.permission})
+                         {"plugin": e.plugin, "permission": e.permission},
+                         fix=remedy_for(e))
             )}]
         except Exception as e:
             logger.error("tool_error", tool=tool_name, error=str(e))
@@ -380,7 +403,8 @@ def _build_pack_entries(
                                plugin=e.plugin, permission=e.permission)
                 return [{"type": "text", "text": json.dumps(
                     envelope("permission_denied", str(e),
-                             {"plugin": e.plugin, "permission": e.permission})
+                             {"plugin": e.plugin, "permission": e.permission},
+                             fix=remedy_for(e))
                 )}]
             except Exception as e:
                 logger.error("plugin_tool_error", tool=_name, error=str(e))
@@ -440,6 +464,11 @@ def _register_all(server: Server, container: Any) -> None:
     plugin_loader = getattr(container, "plugin_loader", None)
 
     catalog = get_tool_catalog(container)
+    settings = getattr(container, "settings", None)
+    allowed = resolve_tool_allowlist(settings)
+    catalog.restrict(allowed, packs_open=packs_pass_through(settings))
+    if allowed is not None:
+        logger.info("mcp_tools_restricted", tools=sorted(allowed))
     catalog.set_core(*_build_core_entries(container, registry))
     if registry is not None:
         catalog.replace_packs(*_build_pack_entries(registry, plugin_loader))
@@ -491,6 +520,6 @@ def _register_all(server: Server, container: Any) -> None:
         handler = catalog.handler(name)
         if handler is None:
             return [{"type": "text", "text": json.dumps(
-                envelope("unknown_tool", f"Unknown tool: {name}")
+                await unknown_tool_envelope(container, name), default=str
             )}]
         return await handler(arguments)

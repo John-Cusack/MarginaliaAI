@@ -26,8 +26,10 @@ class PermissionDenied(ResearchEngineError):
         self.plugin = plugin
         self.permission = permission
         super().__init__(
-            f"Plugin '{plugin}' lacks permission '{permission}'. "
-            "Approve it in the permissions section of plugin.yaml before use."
+            f"Plugin '{plugin}' is not approved for '{permission}'. Its manifest "
+            "declares what it may use, and `research-engine plugin enable "
+            f"{plugin}` approves the installed manifest; a permission the manifest "
+            "does not declare cannot be granted."
         )
 
 

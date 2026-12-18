@@ -61,6 +61,17 @@ async def _service(*, needs_gpu: bool = False):
             typer.echo(f"Stopped: {exc}")
             raise typer.Exit(code=1) from exc
     container = await build_container(settings)
+    if needs_gpu:
+        # The local embedder is built on first use; build it before the first
+        # batch so a missing extra is one line, not a failure mid-run.
+        from research_engine.domain.errors import EmbeddingUnavailable
+
+        try:
+            container.inference.ensure_bulk_ready()
+        except EmbeddingUnavailable as exc:
+            await container.close()
+            typer.echo(f"Stopped: {exc}")
+            raise typer.Exit(code=1) from exc
     service = EmbeddingBackfillService(
         container.engine,
         container.passages,

@@ -212,6 +212,17 @@ class EmbeddingUnavailable(SDKEmbeddingUnavailable, ResearchEngineError):
     """
 
 
+class EmbeddingUnsupported(EmbeddingUnavailable):
+    """This computer cannot run the embedding model, now or later.
+
+    An outage is worth stopping an ingest for: wait, and the vectors can be
+    computed. An Intel Mac has nothing to wait for, since PyTorch is no longer
+    built for it, and refusing would leave the person with no corpus at all.
+    So ingestion catches this one, stores the text for keyword search, and
+    says what is missing. Work that is only about vectors still stops on it.
+    """
+
+
 class RerankUnavailable(ResearchEngineError):
     """The reranker backend cannot be reached.
 

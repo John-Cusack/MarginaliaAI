@@ -45,7 +45,7 @@ jobs:
       # check run. CodeRabbit reads failed checks back into its review, and an
       # annotation names the file and line where a log line would only say it.
       - name: Lint
-        run: uv run ruff check --output-format=github packages/ tests/
+        run: uv run ruff check --output-format=github packages/ tests/ tools/
 
       - name: Unit tests
         run: uv run pytest tests/unit -q
@@ -56,13 +56,103 @@ jobs:
       - name: In-tree pack tests
         run: uv run pytest packages/plugins -q
 
-# Integration tests are deliberately absent. They run against a populated
-# corpus via `load_settings().db_url` and take ~19 minutes, most of it in
-# checks that scan every passage — so against the empty database a service
-# container would give them, they would assert almost nothing while costing
-# the whole runtime. Making them CI-worthy means giving them their own
+# The corpus integration tests are deliberately absent. They run against a
+# populated corpus via `load_settings().db_url` and take ~19 minutes, most of
+# it in checks that scan every passage — so against the empty database a
+# service container would give them, they would assert almost nothing while
+# costing the whole runtime. Making them CI-worthy means giving them their own
 # fixture-built corpus, which is real work and belongs in its own change.
 # Until then: `make test-integration` locally, against a real database.
+#
+# The one exception is `test_embedded_server.py`, which needs no corpus: it
+# is about the PostgreSQL the install carries. It runs below, on every
+# platform the wheel ships for, because that code path is what a person on a
+# Mac or a Windows PC meets first and nothing else here exercises it.
+
+  embedded:
+    name: embedded database (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+        with:
+          enable-cache: true
+
+      - name: Set up Python
+        run: uv python install 3.12
+
+      # The core alone, without `local-inference`: the point is the database
+      # wheel and the code around it, not PyTorch. The hosted runners carry a
+      # Rust toolchain, which the core's native extension needs to build.
+      - name: Install the core without the inference extras
+        run: |
+          uv venv --python 3.12
+          uv pip install -e packages/sdk -e packages/core pytest pytest-asyncio
+
+      - name: Start a fresh embedded cluster and migrate it
+        run: uv run --no-sync pytest tests/integration/test_embedded_server.py -q -p no:cacheprovider
+
+      # Pipes behave differently on each system; these two can only fail there.
+      - name: Keep the MCP pipes for the protocol
+        run: uv run --no-sync pytest tests/unit/test_stdio_and_cli_streams.py -k while_serving -q -p no:cacheprovider
+
+      # What a fresh install's first command does: start the server, create
+      # the cluster, migrate it, report. Then the explicit stop.
+      - name: The CLI against the embedded database
+        env:
+          RE_DATA_DIR: ${{ runner.temp }}/marginalia
+        run: |
+          uv run --no-sync research-engine status
+          uv run --no-sync research-engine config paths
+          uv run --no-sync research-engine db stop
+
+  # The README's Quick Start, followed as written: the wheel installed with
+  # `uv tool install` against whatever PyPI serves today, not the lock file.
+  # That difference is the point. A dependency limit that left Python 3.14
+  # without an XML parser, a PDF library printing into the MCP stream, and an
+  # install that could not resolve on Intel Macs were all invisible to a suite
+  # running locked versions on one platform.
+  readme:
+    name: readme install (${{ matrix.os }}, Python ${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel, windows-latest]
+        python: ["3.13"]
+        include:
+          - { os: ubuntu-latest, python: "3.14" }
+          - { os: windows-latest, python: "3.14" }
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+        with:
+          enable-cache: true
+
+      - name: Build the wheel
+        run: uv build packages/core --wheel -o dist
+
+      - name: Follow the README
+        shell: bash
+        env:
+          PYTHON_VERSION: ${{ matrix.python }}
+        run: uv run --no-project --python 3.12 python tools/readme-smoke/smoke.py dist/*.whl --python "$PYTHON_VERSION" --work "$RUNNER_TEMP/smoke"
 
   rust:
     name: rust extension

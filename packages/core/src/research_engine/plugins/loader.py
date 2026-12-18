@@ -147,6 +147,7 @@ class PluginLoader:
             discovered = list(report.plugins)
         else:
             discovered = sorted(discovered_plugins, key=lambda plugin: plugin.plugin_id)
+        self._discovered = list(discovered)
 
         enabled = {
             self._activation_id(activation): activation
@@ -418,3 +419,8 @@ class PluginLoader:
     @property
     def loaded_plugins(self) -> dict[str, LoadedPlugin]:
         return dict(self._loaded)
+
+    @property
+    def discovered_plugins(self) -> list[DiscoveredPlugin] | None:
+        """What the last `load_enabled` found installed; None before it ran."""
+        return getattr(self, "_discovered", None)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, field
 from functools import partial
 from importlib.util import find_spec
@@ -50,6 +51,7 @@ from research_engine.adapters.storage.postgres.repositories import (
     PGWorkRepo,
     PGWorkRevisionRepo,
 )
+from research_engine.adapters.storage.postgres.server import DatabaseHandle, resolve_database
 from research_engine.mcp.catalog import ToolCatalog
 from research_engine.mcp.dispatch import refresh_pack_tools
 from research_engine.plugins.loader import PluginLoader
@@ -144,6 +146,10 @@ class Container:
     plugin_loader: PluginLoader
     plugin_registry: PluginRegistry
     engine: Any  # AsyncEngine
+    #: The server behind `engine`: yours, or the embedded one. Status lines
+    #: and plugin migrations read the URL from here, never from settings,
+    #: which in embedded mode hold no URL at all.
+    database: DatabaseHandle
     #: Citation making. Built always: citing needs the corpus, not the works
     #: directory — the entry is pasted by hand, not written to any file.
     #: Likewise the Phase-1 spine (works as rows): rows live in the database,
@@ -249,7 +255,10 @@ class Container:
 
 async def build_container(settings: Settings) -> Container:
     """Build and wire all dependencies."""
-    sql_engine = await build_engine(settings.db_url)
+    # In a thread: embedded mode may start a server and run Alembic, whose
+    # environment calls `asyncio.run`, which a running loop forbids.
+    database = await asyncio.to_thread(resolve_database, settings)
+    sql_engine = await build_engine(database.url)
 
     # Repositories
     docs = PGDocumentRepo(sql_engine)
@@ -550,7 +559,7 @@ async def build_container(settings: Settings) -> Container:
         plugin_activations=plugin_activations_repo,
         registry=registry,
         plugin_data_dir=settings.data_dir / "plugin-data",
-        database_url=settings.db_url,
+        database_url=database.url,
         llm=llm,
         http=http,
         search=search_service,
@@ -613,6 +622,7 @@ async def build_container(settings: Settings) -> Container:
         plugin_loader=plugin_loader,
         plugin_registry=registry,
         engine=sql_engine,
+        database=database,
         work_files=work_files,
         work_verifier=work_verifier,
         work_renderer=work_renderer,
