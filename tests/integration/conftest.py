@@ -11,6 +11,7 @@ the live corpus.
 
 from __future__ import annotations
 
+import os
 from typing import TYPE_CHECKING
 
 import pytest
@@ -26,6 +27,24 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncEngine
 
 __all__ = ["Corpus", "CorpusFootprint"]
+
+
+#: Set where a skip means the step tested nothing, as in CI's embedded-database
+#: job: four tests skipped there on every runner and the job stayed green.
+MUST_RUN = "MARGINALIA_TESTS_MUST_RUN"
+
+
+def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
+    """With `MARGINALIA_TESTS_MUST_RUN` set, a skipped test fails the run."""
+    if not os.environ.get(MUST_RUN) or exitstatus != pytest.ExitCode.OK:
+        return
+    reporter = session.config.pluginmanager.get_plugin("terminalreporter")
+    skipped = len(reporter.stats.get("skipped", [])) if reporter is not None else 0
+    if skipped:
+        reporter.write_line(
+            f"{skipped} test(s) skipped, and {MUST_RUN} is set: failing the run.", red=True
+        )
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED
 
 
 @pytest.fixture(scope="session")
@@ -68,8 +87,15 @@ async def corpus(engine: AsyncEngine) -> AsyncIterator[Corpus]:
 
 
 @pytest.fixture(scope="session")
-async def _session_engine(db_url: str) -> AsyncIterator[AsyncEngine | None]:
-    eng = create_async_engine(db_url, pool_pre_ping=True)
+async def _session_engine() -> AsyncIterator[AsyncEngine | None]:
+    # Not the `db_url` fixture: it skips without `RE_DB_URL`, and this one is
+    # behind an autouse fixture, so every test in the directory skipped with
+    # it, the ones that start a server of their own included.
+    url = load_settings().db_url
+    if not url:
+        yield None
+        return
+    eng = create_async_engine(url, pool_pre_ping=True)
     try:
         async with eng.connect() as conn:
             await conn.execute(sa.text("SELECT 1"))

@@ -99,8 +99,12 @@ jobs:
           uv venv --python 3.12
           uv pip install -e packages/sdk -e packages/core pytest pytest-asyncio
 
+      # A skip here is a failure: these four skipped on every runner, and
+      # passed, until the conftest stopped asking them for RE_DB_URL.
       - name: Start a fresh embedded cluster and migrate it
-        run: uv run --no-sync pytest tests/integration/test_embedded_server.py -q -p no:cacheprovider
+        env:
+          MARGINALIA_TESTS_MUST_RUN: "1"
+        run: uv run --no-sync pytest tests/integration/test_embedded_server.py -q -p no:cacheprovider -rs
 
       # Pipes behave differently on each system; these two can only fail there.
       - name: Keep the MCP pipes for the protocol
