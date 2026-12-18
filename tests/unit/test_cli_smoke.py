@@ -27,10 +27,13 @@ runner = CliRunner()
 COMMAND_GROUPS = [
     "backup",
     "config",
+    "db",
     "doctor",
     "embeddings",
     "extraction",
     "ingest",
+    "mcp-config",
+    "models",
     "plugin",
     "reindex",
     "search",

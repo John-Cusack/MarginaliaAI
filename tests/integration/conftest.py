@@ -30,7 +30,16 @@ __all__ = ["Corpus", "CorpusFootprint"]
 
 @pytest.fixture(scope="session")
 def db_url() -> str:
-    return load_settings().db_url
+    """The server under test, which is always one named by `RE_DB_URL`.
+
+    With it unset the engine would start an empty embedded database of its
+    own, and a suite that asserts facts about a corpus has nothing to say
+    about one. Skipping says so; starting one would only move the failure.
+    """
+    url = load_settings().db_url
+    if not url:
+        pytest.skip("Integration tests need RE_DB_URL to name a PostgreSQL server.")
+    return url
 
 
 @pytest.fixture

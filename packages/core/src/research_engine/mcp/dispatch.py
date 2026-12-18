@@ -13,7 +13,8 @@ from mcp import types
 
 from research_engine.mcp.catalog import ToolCatalog
 from research_engine.mcp.errors import envelope, failed
-from research_engine.mcp.profiles import resolve_tool_allowlist
+from research_engine.mcp.profiles import packs_pass_through, resolve_tool_allowlist
+from research_engine.mcp.remedies import remedy_for, unknown_tool_envelope
 from research_engine.mcp.tools import (
     anchor_context,
     citations,
@@ -30,11 +31,15 @@ from research_engine.mcp.tools import (
     get_entity,
     get_passage_context,
     ingest_execute,
+    ingest_files,
+    ingest_status,
+    list_documents,
     list_extraction_schemas,
     list_filters,
     llm_usage,
     locate_passage,
     lookup_entry,
+    plugins_status,
     provenance_of,
     query_extractions,
     read_node,
@@ -95,6 +100,8 @@ def _select_clients(handler: Any, clients: dict[str, Any]) -> dict[str, Any]:
 # All core tool modules, in the order they should appear in listings.
 CORE_TOOL_MODULES = [
     find_passages,
+    # What is in the corpus, before searching it.
+    list_documents,
     get_document,
     get_passage_context,
     similar_to,
@@ -128,6 +135,10 @@ CORE_TOOL_MODULES = [
     list_filters,
     search_sources,
     ingest_execute,
+    # Adding files by path, and following the run; which plugins are installed.
+    ingest_files,
+    ingest_status,
+    plugins_status,
     work_verify,
     work_citations,
     work_cite_entry,
@@ -313,7 +324,8 @@ def _make_core_handler(
                            plugin=e.plugin, permission=e.permission)
             return [{"type": "text", "text": json.dumps(
                 envelope("permission_denied", str(e),
-                         {"plugin": e.plugin, "permission": e.permission})
+                         {"plugin": e.plugin, "permission": e.permission},
+                         fix=remedy_for(e))
             )}]
         except Exception as e:
             logger.error("tool_error", tool=tool_name, error=str(e))
@@ -421,7 +433,8 @@ def _build_pack_entries(
                                plugin=e.plugin, permission=e.permission)
                 return [{"type": "text", "text": json.dumps(
                     envelope("permission_denied", str(e),
-                             {"plugin": e.plugin, "permission": e.permission})
+                             {"plugin": e.plugin, "permission": e.permission},
+                             fix=remedy_for(e))
                 )}]
             except Exception as e:
                 logger.error("plugin_tool_error", tool=_name, error=str(e))
@@ -482,8 +495,9 @@ def _register_all(server: Server, container: Any) -> None:
     plugin_loader = getattr(container, "plugin_loader", None)
 
     catalog = get_tool_catalog(container)
-    allowed = resolve_tool_allowlist(getattr(container, "settings", None))
-    catalog.restrict(allowed)
+    settings = getattr(container, "settings", None)
+    allowed = resolve_tool_allowlist(settings)
+    catalog.restrict(allowed, packs_open=packs_pass_through(settings))
     if allowed is not None:
         logger.info("mcp_tools_restricted", tools=sorted(allowed))
     catalog.set_core(*_build_core_entries(container, registry))
@@ -542,6 +556,6 @@ def _register_all(server: Server, container: Any) -> None:
             )}]
         if handler is None:
             return [{"type": "text", "text": json.dumps(
-                envelope("unknown_tool", f"Unknown tool: {name}")
+                await unknown_tool_envelope(container, name), default=str
             )}]
         return await handler(arguments)

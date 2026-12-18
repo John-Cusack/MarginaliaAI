@@ -1,5 +1,10 @@
 # PyPI readiness review and release plan
 
+> **Historical.** This review was written before the engine was on PyPI. The
+> distributions it reviews are published now, and the README's Quick Start is
+> the current install path. It stays as the record of what the review found and
+> the release plan it set; its findings are not a to-do list.
+
 **Architecture proposal:** [PyPI distribution and plugin architecture](design/pypi-plugin-distribution-architecture.md)
 
 ## Verdict

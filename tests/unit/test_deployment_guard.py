@@ -1,8 +1,9 @@
 """A deployed MCP profile refuses configuration it did not choose.
 
 The bug this guards: a reference server whose env file failed to load would
-attach to the built-in development database, and one started from inside a
-checkout would read that checkout's `.env` — both silently.
+start an empty embedded database of its own (before 0.7, it attached to the
+built-in development URL), and one started from inside a checkout would read
+that checkout's `.env` — both silently.
 """
 
 from __future__ import annotations
@@ -57,13 +58,13 @@ def test_profile_from_a_walked_up_env_file_is_refused(
         load_settings()
 
 
-def test_profile_on_the_development_database_is_refused(
+def test_profile_on_the_embedded_database_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     env = tmp_path / "eng.env"
     env.write_text("RE_MCP_PROFILE=reference\n")
     monkeypatch.setenv("RE_ENV_FILE", str(env))
-    with pytest.raises(ConfigurationError, match="development database"):
+    with pytest.raises(ConfigurationError, match="embedded database"):
         load_settings()
 
 
@@ -139,3 +140,33 @@ def test_development_shell_keeps_walk_up_and_default(
     root = _project(tmp_path, "RE_LOG_LEVEL=DEBUG\n")
     monkeypatch.chdir(root)
     assert load_settings().log_level == "DEBUG"
+
+
+def test_the_assistant_profile_runs_on_the_embedded_database(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """One person's server is not a deployment: no env file and no RE_DB_URL is fine."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv(f"{ENV_PREFIX}DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv(f"{ENV_PREFIX}MCP_PROFILE", "assistant")
+
+    settings = load_settings()
+
+    assert settings.mcp_profile == "assistant"
+    assert settings.database_is_embedded
+
+    monkeypatch.setenv(f"{ENV_PREFIX}MCP_PROFILE", "reference")
+    with pytest.raises(ConfigurationError):
+        load_settings()
+
+
+def test_ingest_dirs_default_and_split(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from research_engine.config.settings import Settings, default_ingest_dir
+
+    assert Settings(_env_file=None).resolved_ingest_dirs == [default_ingest_dir()]
+    joined = os.pathsep.join([str(tmp_path / "a"), " ", str(tmp_path / "b")])
+    assert Settings(_env_file=None, ingest_dirs=joined).resolved_ingest_dirs == [
+        tmp_path / "a",
+        tmp_path / "b",
+    ]
+    assert Settings(_env_file=None, ingest_dirs="  ").resolved_ingest_dirs == [default_ingest_dir()]

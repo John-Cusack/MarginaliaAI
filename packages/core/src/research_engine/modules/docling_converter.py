@@ -173,9 +173,9 @@ def _get_converter(*, ocr: bool, device: str) -> object:
 def _pdf_page_count(source_path: Path) -> int:
     """Return the number of pages in a PDF."""
     try:
-        import fitz
+        import pymupdf
 
-        doc = fitz.open(str(source_path))
+        doc = pymupdf.open(str(source_path))
         try:
             return doc.page_count
         finally:
@@ -187,9 +187,9 @@ def _pdf_page_count(source_path: Path) -> int:
 def _pdf_has_text(source_path: Path, sample_pages: int = 3) -> bool:
     """Check whether a PDF has an embedded text layer (not scanned)."""
     try:
-        import fitz
+        import pymupdf
 
-        doc = fitz.open(str(source_path))
+        doc = pymupdf.open(str(source_path))
         try:
             pages_to_check = min(sample_pages, doc.page_count)
             for i in range(pages_to_check):
@@ -932,9 +932,9 @@ def _usable_author(raw: str | None) -> str | None:
 def _declared(source_path: Path, field: str) -> str | None:
     """One field of a PDF's own metadata, unjudged."""
     try:
-        import fitz
+        import pymupdf
 
-        doc = fitz.open(str(source_path))
+        doc = pymupdf.open(str(source_path))
         try:
             value = (doc.metadata or {}).get(field)
         finally:

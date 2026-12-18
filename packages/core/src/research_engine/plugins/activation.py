@@ -44,6 +44,73 @@ class PluginStatus:
     reason: str | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class IdlePlugin:
+    """An installed plugin that is not running: why, and the command that changes it."""
+
+    plugin_id: str
+    state: str
+    reason: str
+    fix: str
+
+
+def enable_command(plugin_id: str) -> str:
+    return f"research-engine plugin enable {plugin_id}"
+
+
+def idle_plugins(
+    statuses: Iterable[Any], *, loaded: Iterable[str] | None = None
+) -> list[IdlePlugin]:
+    """The installed plugins among *statuses* that are not serving tools.
+
+    Shared by the doctor, the server's startup log, `plugins_status` and the
+    unknown-tool hint, so all four name the same remedy. *loaded* is the set
+    the running server actually loaded; an enabled plugin missing from it
+    failed to load.
+    """
+    loaded_ids = set(loaded) if loaded is not None else None
+    idle: list[IdlePlugin] = []
+    for status in statuses:
+        if getattr(status, "discovered", None) is None:
+            continue  # approved once, not installed now: nothing here to run
+        plugin_id = str(status.plugin_id)
+        state = str(getattr(status.state, "value", status.state))
+        reason = getattr(status, "reason", None)
+        restart = ", then restart the server"
+        if state == "enabled":
+            if loaded_ids is None or plugin_id in loaded_ids:
+                continue
+            reason = reason or "enabled but not loaded; the server log says why"
+            fix = f"research-engine plugin audit {plugin_id}"
+        elif state == "pending_approval":
+            fix = f"research-engine plugin approve-upgrade {plugin_id}{restart}"
+        elif state == "error" and "migration" in (reason or ""):
+            fix = f"research-engine plugin migrate {plugin_id}{restart}"
+        else:
+            fix = f"{enable_command(plugin_id)}{restart}"
+        if not reason:
+            reason = {
+                "available": "installed, never enabled",
+                "disabled": "disabled",
+            }.get(state, f"state is {state}")
+        idle.append(IdlePlugin(plugin_id, state, reason, fix))
+    return idle
+
+
+async def idle_plugins_for(container: Any) -> list[IdlePlugin]:
+    """`idle_plugins` over a container's activation store and loader."""
+    repository = getattr(container, "plugin_activations", None)
+    if repository is None:
+        return []
+    loader = getattr(container, "plugin_loader", None)
+    loaded = set(getattr(loader, "loaded_plugins", {}) or {})
+    discovered = getattr(loader, "discovered_plugins", None)
+    statuses = await PluginActivationManager(repository).inventory(
+        discovered_plugins=discovered
+    )
+    return idle_plugins(statuses, loaded=loaded)
+
+
 class PluginActivationManager:
     def __init__(self, repository: PluginActivationRepo) -> None:
         self._repository = repository

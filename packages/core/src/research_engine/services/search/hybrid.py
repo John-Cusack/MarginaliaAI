@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 import structlog
 
 from research_engine.domain.common import FusionMode
-from research_engine.domain.errors import RerankUnavailable
+from research_engine.domain.errors import EmbeddingUnavailable, RerankUnavailable
 from research_engine.domain.passages import (
     PassageHit,
     ScoreBreakdown,
@@ -55,6 +55,10 @@ class HybridSearchService:
         # Same story: the citation draft needs the document and text tables,
         # which unit fakes do not have. Always set in practice.
         self._hit_sources = hit_sources
+        # Once per process: the first keyword-only answer explains itself in
+        # the log, the thousandth would bury everything else.
+        self._warned_embedding = False
+        self._warned_rerank = False
 
     async def find_passages(self, query: SearchQuery) -> SearchResult:
         # Stage 1: Build candidate set from filters
@@ -87,6 +91,8 @@ class HybridSearchService:
                     return SearchResult(hits=[], total_candidates=0, applied_filters=filters_applied)
 
         total_candidates = len(candidate_ids) if candidate_ids else 0
+        degraded: list[str] = []
+        notes: list[str] = []
 
         # Handle single-mode searches
         if query.fusion_mode == FusionMode.vector_only:
@@ -104,31 +110,51 @@ class HybridSearchService:
             fused = [(pid, s, {"keyword": s}) for pid, s in kw_hits]
         else:
             # Stage 2: Parallel vector + keyword retrieval
-            query_vec_task = asyncio.create_task(self._embedding.embed(query.text))
-            query_vec = await query_vec_task
-
-            vec_task = asyncio.create_task(
-                self._passages.vector_search(
-                    query_vec, self._embedding.model_name, self._embedding.model_version,
-                    candidate_ids, query.k_vec,
+            try:
+                query_vec = await self._embedding.embed(query.text)
+            except EmbeddingUnavailable as exc:
+                # Keyword search alone is a worse answer than a fused one, and
+                # a far better one than none. The vector half is missing when
+                # the GPU host is down or the local model is not installed;
+                # neither is a reason to leave the question unanswered, and
+                # `degraded` tells the caller which half they got.
+                if not self._warned_embedding:
+                    logger.warning(
+                        "embedding_unavailable_keyword_only",
+                        error=str(exc),
+                        detail="Searches answer from keyword matching alone until "
+                        "embedding is available again.",
+                    )
+                    self._warned_embedding = True
+                kw_hits = await self._passages.keyword_search(
+                    query.text, lang_config, candidate_ids,
+                    query.k if not query.rerank else query.rerank_n,
                 )
-            )
-            kw_task = asyncio.create_task(
-                self._passages.keyword_search(
-                    query.text, lang_config, candidate_ids, query.k_kw,
-                )
-            )
-            vec_hits, kw_hits = await asyncio.gather(vec_task, kw_task)
-
-            # Stage 3: Fusion
-            if query.fusion_mode == FusionMode.weighted:
-                fused = weighted_fuse(vec_hits, kw_hits, alpha=query.alpha)
+                fused = [(pid, s, {"keyword": s}) for pid, s in kw_hits]
+                degraded.append("embedding_unavailable")
+                notes.append(f"Keyword matching only: {exc}")
             else:
-                fused = rrf_fuse(vec_hits, kw_hits)
+                vec_task = asyncio.create_task(
+                    self._passages.vector_search(
+                        query_vec, self._embedding.model_name, self._embedding.model_version,
+                        candidate_ids, query.k_vec,
+                    )
+                )
+                kw_task = asyncio.create_task(
+                    self._passages.keyword_search(
+                        query.text, lang_config, candidate_ids, query.k_kw,
+                    )
+                )
+                vec_hits, kw_hits = await asyncio.gather(vec_task, kw_task)
+
+                # Stage 3: Fusion
+                if query.fusion_mode == FusionMode.weighted:
+                    fused = weighted_fuse(vec_hits, kw_hits, alpha=query.alpha)
+                else:
+                    fused = rrf_fuse(vec_hits, kw_hits)
 
         # Stage 4: Optional rerank
         top_n = fused[:query.rerank_n] if query.rerank else fused[:query.k]
-        degraded: list[str] = []
         final_items = top_n[:query.k]
 
         # One read for the whole candidate set, reused by both the reranker and
@@ -151,13 +177,17 @@ class HybridSearchService:
                 # refines an ordering that is already useful, so an unreachable
                 # cross-encoder should cost precision, not the whole answer —
                 # and `degraded` means the caller can tell the difference.
-                logger.warning(
-                    "rerank_skipped",
-                    error=str(exc),
-                    candidates=len(top_n),
-                    detail="Returning fused results unreranked.",
-                )
+                if not self._warned_rerank:
+                    logger.warning(
+                        "rerank_skipped",
+                        error=str(exc),
+                        candidates=len(top_n),
+                        detail="Returning fused results unreranked; said once, "
+                        "every result carries the marker.",
+                    )
+                    self._warned_rerank = True
                 degraded.append("rerank_unavailable")
+                notes.append(f"Not reranked: {exc}")
             else:
                 # Merge rerank scores with existing breakdowns
                 breakdown_map = {pid: bd for pid, _, bd in top_n}
@@ -175,6 +205,7 @@ class HybridSearchService:
             total_candidates=total_candidates,
             applied_filters=filters_applied,
             degraded=degraded,
+            notes=notes,
         )
 
     async def similar_to(

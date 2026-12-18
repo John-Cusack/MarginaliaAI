@@ -8,13 +8,17 @@ the surface, and say what to do instead when called by name, until
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 
 from research_engine.config.settings import Settings
 from research_engine.mcp.dispatch import dispatch_tool, refresh_pack_tools
-from research_engine.mcp.server import SERVER_INSTRUCTIONS, build_mcp_server
+from research_engine.mcp.instructions import render_instructions, server_instructions
+from research_engine.mcp.profiles import resolve_tool_allowlist
+from research_engine.mcp.server import build_mcp_server
 from tests.unit.test_mcp_profiles import _listed, _pack_tool, _wire
 
 pytestmark = pytest.mark.unit
@@ -76,18 +80,46 @@ async def test_the_switch_does_not_widen_a_profile() -> None:
     assert "logos.get_entry" not in await _listed(server)
 
 
-def test_every_client_is_told_the_rule() -> None:
+async def test_the_assistant_profile_lets_plugins_through_but_not_their_live_tools() -> None:
+    server, _ = _wire(Settings(mcp_profile="assistant"), TOOLS)
+    listed = await _listed(server)
+    assert "logos.library" in listed
+    assert "logos.get_entry" not in listed
+    [msg] = await server.call_fn("logos.get_entry", {})
+    assert json.loads(msg["text"])["error"]["code"] == "live_lookups_off"
+
+
+async def test_every_client_is_told_the_rule() -> None:
     _, container = _wire(Settings())
-    server = build_mcp_server(container)
-    sent = server.create_initialization_options().instructions
-    assert sent == SERVER_INSTRUCTIONS
-    for rule in ("is stored", "lookup_entry", "ingest"):
+    container.docs = SimpleNamespace(count=AsyncMock(return_value=1))
+    container.passages = SimpleNamespace(count=AsyncMock(return_value=1))
+    sent = await server_instructions(container)
+    server = build_mcp_server(container, instructions=sent)
+    assert server.create_initialization_options().instructions == sent
+    for rule in ("is stored", "lookup_entry", "Do not read an outside source", "ingest"):
         assert rule in sent
+
+
+@pytest.mark.parametrize("profile", ["reference", "assistant"])
+def test_a_profile_without_the_lookup_is_not_told_to_call_it(profile: str) -> None:
+    allowed = resolve_tool_allowlist(Settings(mcp_profile=profile))
+    assert allowed is not None and "lookup_entry" not in allowed
+    sent = render_instructions(
+        documents=1, passages=1, plugins=[], profile=profile, entry_lookup=False
+    )
+    assert "lookup_entry" not in sent
+    assert "is stored" in sent
+
+
+def test_a_read_only_server_is_not_told_to_ingest() -> None:
+    sent = render_instructions(documents=1, passages=1, plugins=[], profile="reference")
+    assert "ingest" not in sent.replace("ingested", "")
 
 
 def test_the_instructions_name_only_tools_that_exist() -> None:
     from research_engine.mcp.dispatch import _CORE_TOOL_MAP
 
+    sent = render_instructions(documents=1, passages=1, plugins=[])
     for name in ("find_passages", "lookup_entry", "read_node", "verify_quote"):
-        assert name in SERVER_INSTRUCTIONS
+        assert name in sent
         assert name in _CORE_TOOL_MAP

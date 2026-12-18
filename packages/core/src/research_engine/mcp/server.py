@@ -24,49 +24,35 @@ import structlog
 from mcp.server import Server
 from mcp.server.stdio import stdio_server
 
+from research_engine import __version__
 from research_engine.config.settings import load_settings
 from research_engine.mcp.dispatch import register_core_tools
+from research_engine.mcp.instructions import server_instructions
 
 logger = structlog.get_logger()
-
-
-#: Sent to every client when it connects. The tools describe themselves; this
-#: says how they are meant to be used together, which no one tool can.
-SERVER_INSTRUCTIONS = """\
-MarginaliaAI is a library stored on its owner's own machine. Answer from what \
-is stored in it.
-
-- To answer a question, search the library: find_passages for a subject, \
-lookup_entry for a word in the lexicons and dictionaries, read_node to read \
-around a hit. Check a quotation with verify_quote before relying on it.
-- Go to an outside source (Logos, Kindle, a journal index) for two things only: \
-to see whether it has a title, and to ingest a work into the library. Do not \
-read an outside source to answer a question.
-- If a work the question needs is not stored, say which one, answer from what \
-is stored, and offer to ingest it. Ingest only when asked.
-- Say which stored works an answer rests on, so a gap in the library is not \
-mistaken for a gap in the evidence.
-"""
 
 
 # ---------------------------------------------------------------------------
 # Server construction
 # ---------------------------------------------------------------------------
 
-def build_mcp_server(container: Any) -> Server:
+def build_mcp_server(container: Any, *, instructions: str | None = None) -> Server:
     """Create an MCP ``Server`` and register all tools.
 
     Parameters
     ----------
     container:
         A fully-wired :class:`Container` from ``composition.build_container``.
+    instructions:
+        Text the client puts in the agent's context at connection time; see
+        `mcp.instructions.server_instructions`. None sends nothing.
 
     Returns
     -------
     Server
         The configured MCP server, ready to be run with a transport.
     """
-    server = Server("research-engine", instructions=SERVER_INSTRUCTIONS)
+    server = Server("research-engine", version=__version__, instructions=instructions)
 
     # Register all core + plugin tools (plugin tools are wired alongside core).
     register_core_tools(server, container)
@@ -86,7 +72,7 @@ async def _run() -> None:
     settings = load_settings()
     container = await build_container(settings)
 
-    server = build_mcp_server(container)
+    server = build_mcp_server(container, instructions=await server_instructions(container))
 
     logger.info("mcp_server_starting", transport="stdio")
     async with stdio_server() as (read_stream, write_stream):

@@ -10,9 +10,11 @@ from typing import TYPE_CHECKING
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 
 from research_engine.domain.provenance import PluginActivationState
+from research_engine.installation import plugin_command
 from research_engine.plugins.activation import (
     PluginActivationManager,
     PluginNotInstalledError,
@@ -22,6 +24,7 @@ from research_engine.plugins.activation import (
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncEngine
 
+    from research_engine.adapters.storage.postgres.server import DatabaseHandle
     from research_engine.config import Settings
 
 plugin_app = typer.Typer(no_args_is_help=True)
@@ -29,14 +32,18 @@ console = Console()
 _RESTART_NOTICE = "[yellow]Restart the MCP server for this change to take effect.[/yellow]"
 
 
-def _installation_help(plugin_id: str) -> str:
-    distribution = f"marginalia-ai-plugin-{plugin_id}"
-    return (
-        f"Plugin '{plugin_id}' is not installed in this Python environment.\n"
+#: The plugin distributions this project publishes, by id (the README's
+#: "Published Plugins" table).
+KNOWN_PLUGIN_IDS = ("history", "logos", "academic-journal", "yourcloudlibrary")
+
+
+def _print_installation_help(plugin_id: str) -> None:
+    """Escaped and unwrapped: the command is there to be copied, brackets and all."""
+    console.print(
+        f"Plugin '{escape(plugin_id)}' is not installed in this Python environment.\n"
         "Install it with:\n"
-        f"  python -m pip install {distribution}\n"
-        "For pipx:\n"
-        f"  pipx inject marginalia-ai {distribution}"
+        f"  {escape(plugin_command(plugin_id))}",
+        soft_wrap=True,
     )
 
 
@@ -53,7 +60,7 @@ def _confirm(action: str, *, yes: bool) -> None:
 def _print_review(status: PluginStatus) -> None:
     plugin = status.discovered
     if plugin is None:
-        console.print(_installation_help(status.plugin_id))
+        _print_installation_help(status.plugin_id)
         return
     manifest = plugin.manifest
     console.print(f"[bold]{plugin.plugin_id}[/bold]")
@@ -86,6 +93,7 @@ class _Resources:
     """The database handle the plugin commands need, and nothing else."""
 
     engine: AsyncEngine
+    database: DatabaseHandle
 
     async def close(self) -> None:
         await self.engine.dispose()
@@ -104,12 +112,14 @@ async def _open() -> tuple[Settings, _Resources, PluginActivationManager]:
     from research_engine.adapters.storage.postgres.repositories.plugins import (
         PGPluginActivationRepo,
     )
+    from research_engine.adapters.storage.postgres.server import resolve_database
     from research_engine.config import load_settings
 
     settings = load_settings()
-    engine = await build_engine(settings.db_url)
+    database = await asyncio.to_thread(resolve_database, settings)
+    engine = await build_engine(database.url)
     manager = PluginActivationManager(PGPluginActivationRepo(engine))
-    return settings, _Resources(engine), manager
+    return settings, _Resources(engine, database), manager
 
 
 @plugin_app.command("list")
@@ -125,6 +135,12 @@ async def _list() -> None:
         statuses = await manager.inventory(persist=True)
         if not statuses:
             console.print("No plugin distributions or activation records found.")
+            console.print(
+                "Plugins written for MarginaliaAI: " + ", ".join(KNOWN_PLUGIN_IDS) + ".\n"
+                f"Install one with `{escape(plugin_command('<id>'))}`, then "
+                "`research-engine plugin enable <id>`.",
+                soft_wrap=True,
+            )
             return
         table = Table(title="Plugins")
         table.add_column("Plugin")
@@ -164,7 +180,7 @@ async def _audit(plugin_id: str) -> None:
         try:
             status = await manager.audit(plugin_id)
         except PluginNotInstalledError:
-            console.print(_installation_help(plugin_id))
+            _print_installation_help(plugin_id)
             raise typer.Exit(code=1) from None
         console.print(f"State: {status.state.value}")
         if status.reason:
@@ -205,10 +221,10 @@ async def _enable(plugin_id: str, *, yes: bool, upgrade: bool) -> None:
         try:
             status = await manager.audit(plugin_id)
         except PluginNotInstalledError:
-            console.print(_installation_help(plugin_id))
+            _print_installation_help(plugin_id)
             raise typer.Exit(code=1) from None
         if status.discovered is None:
-            console.print(_installation_help(plugin_id))
+            _print_installation_help(plugin_id)
             raise typer.Exit(code=1)
         if upgrade and status.state is not PluginActivationState.pending_approval:
             console.print(f"Plugin '{plugin_id}' has no pending upgrade to approve.")
@@ -251,7 +267,7 @@ async def _disable(plugin_id: str) -> None:
         try:
             await manager.disable(plugin_id)
         except PluginNotInstalledError:
-            console.print(_installation_help(plugin_id))
+            _print_installation_help(plugin_id)
             raise typer.Exit(code=1) from None
         console.print(f"[green]Disabled {plugin_id}[/green]")
         console.print(_RESTART_NOTICE)
@@ -277,12 +293,12 @@ async def _migrate(plugin_id: str, *, yes: bool) -> None:
         _confirm(f"Run database migration for plugin '{plugin_id}'", yes=yes)
         result = await manager.migrate(
             plugin_id,
-            database_url=settings.db_url,
+            database_url=container.database.url,
             data_root=settings.data_dir / "plugin-data",
         )
         console.print_json(json.dumps(result, default=str))
     except PluginNotInstalledError:
-        console.print(_installation_help(plugin_id))
+        _print_installation_help(plugin_id)
         raise typer.Exit(code=1) from None
     finally:
         await container.close()
@@ -305,7 +321,7 @@ async def _doctor(plugin_id: str | None) -> None:
             if plugin_id is None or status.plugin_id == plugin_id
         ]
         if plugin_id is not None and not selected:
-            console.print(_installation_help(plugin_id))
+            _print_installation_help(plugin_id)
             raise typer.Exit(code=1)
         for status in selected:
             message = f"{status.plugin_id}: {status.state.value}"
@@ -339,7 +355,7 @@ async def _forget(plugin_id: str, *, yes: bool) -> None:
         try:
             await manager.forget(plugin_id)
         except PluginNotInstalledError:
-            console.print(_installation_help(plugin_id))
+            _print_installation_help(plugin_id)
             raise typer.Exit(code=1) from None
         console.print(
             f"[green]Forgot activation state for {plugin_id}.[/green] "

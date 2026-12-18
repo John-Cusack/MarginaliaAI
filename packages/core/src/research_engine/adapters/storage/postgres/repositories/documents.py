@@ -161,6 +161,29 @@ class PGDocumentRepo:
             for row in result:
                 yield self._to_domain(row)
 
+    async def list(
+        self,
+        filter: DocumentFilter | None = None,
+        *,
+        limit: int = 50,
+        offset: int = 0,
+        order: str = "recent",
+    ) -> list[Document]:
+        """A page of documents, newest first or by title."""
+        stmt = documents.select()
+        if filter:
+            stmt = self._apply_filter(stmt, filter)
+        if order == "title":
+            stmt = stmt.order_by(
+                sa.func.lower(documents.c.title).asc().nulls_last(),
+                documents.c.ingested_at.desc(),
+            )
+        else:
+            stmt = stmt.order_by(documents.c.ingested_at.desc(), documents.c.id.desc())
+        stmt = stmt.limit(limit).offset(offset)
+        async with self._engine.connect() as conn:
+            return [self._to_domain(row) for row in await conn.execute(stmt)]
+
     async def count(self, filter: DocumentFilter | None = None) -> int:
         stmt = sa.select(sa.func.count()).select_from(documents)
         if filter:
@@ -183,6 +206,11 @@ class PGDocumentRepo:
             stmt = stmt.where(documents.c.language == f.language)
         if f.source_pattern:
             stmt = stmt.where(documents.c.source.ilike(f"%%{f.source_pattern}%%"))
+        if f.title_pattern:
+            like = f"%{f.title_pattern}%"
+            stmt = stmt.where(
+                sa.or_(documents.c.title.ilike(like), documents.c.source.ilike(like))
+            )
         return stmt
 
     @staticmethod
