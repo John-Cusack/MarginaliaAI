@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+### Questions are answered from the local library
+
+- Plugin tools that answer by reading a remote service are no longer offered by
+  default. A plugin marks such a tool with `_tool_live_lookup = True` on its
+  handler; the server leaves it out, and a call by name gets a
+  `live_lookups_off` error saying what to use instead. `RE_LIVE_LOOKUPS=true`
+  brings them back. It never widens `RE_MCP_PROFILE` or `RE_MCP_TOOLS`. Tools
+  from a plugin that does not mark them are unaffected; the Logos plugin marks
+  18 of its 28 from its next release.
+- New tool `lookup_entry`: a word's entry in every stored lexicon, dictionary
+  and encyclopedia, matched on the headword with accents, breathings, length
+  marks and Hebrew points ignored, so φιλια finds LSJ's φῐλία. It contacts
+  nothing. When the named work is not stored it says so and suggests ingesting
+  it. No migration; it reads the headings already stored.
+- The server sends instructions to every client that connects: answer from what
+  is stored, and go to a source only to check titles or ingest.
+
 ## 0.6.3 — 2026-12-17
 
 ### The README's install works as written, wherever it is followed

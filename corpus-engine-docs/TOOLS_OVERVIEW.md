@@ -14,7 +14,7 @@ All tools are exposed as MCP tools through a single server (`research-engine ser
 
 ---
 
-## Core Engine Tools (17 tools)
+## Core Engine Tools (18 tools)
 
 ### Search & Retrieval
 
@@ -24,6 +24,7 @@ All tools are exposed as MCP tools through a single server (`research-engine ser
 | `get_document` | Fetch a document by UUID. Returns metadata and its passages. Optionally includes full concatenated text. |
 | `get_passage_context` | Expand around a passage — returns N passages before and after. Use this to read surrounding context of a search hit. |
 | `similar_to` | "More like this" — finds passages similar to a known passage using vector similarity. |
+| `lookup_entry` | A word's entry in every stored lexicon, dictionary and encyclopedia, matched on the headword with accents, breathings, length marks and Hebrew points ignored. Reads only what is stored, and says when the work is not. |
 
 ### Entities
 
@@ -87,27 +88,27 @@ relationship, and extraction-schema contributions.
 | `history.find_missing_letters` | Detect likely missing letters between two correspondents. |
 | `history.correspondence_cadence` | Analyze correspondence density and cadence between two entities. |
 
-### Logos Bible Software Plugin (`logos`, 28 tools)
+### Logos Bible Software Plugin (`logos`, 10 tools, 18 more on request)
 
-Provides Logos passage, study, library, lexicon, search, authentication, and
-licensed-book ingestion workflows. It requires a licensed Logos account for
-protected resources. Browser authentication is explicit through `logos-login`;
-state lives under the plugin data directory, not inside site-packages.
+Finds the titles you own in Logos and ingests them into the corpus. It requires
+a licensed Logos account for protected resources. Browser authentication is
+explicit through `logos-login`; state lives under the plugin data directory, not
+inside site-packages.
 
 | Tool | What it does |
 |------|-------------|
-| `logos.passage_text` | Fetch Bible passage text in one or more translations. |
-| `logos.passage_guide` | Retrieve passage-guide material including commentary and cross-references. |
-| `logos.word_study` | Run a Hebrew or Greek word study. |
-| `logos.get_entry` | Retrieve the full verbatim text of a lexicon or dictionary entry. |
-| `logos.search` | Full-text search across the authenticated Logos library. |
 | `logos.library` | Search library metadata and obtain resource IDs. |
+| `logos.toc` | Read a book's table of contents. |
 | `logos.ingest_book` | Ingest a licensed Logos resource resumably into the corpus. |
+| `logos.ingest_status` | Report how far an ingest has got. |
 | `logos.auth_status` | Report whether the saved Logos session is usable. |
 
-Use the other `logos.*` tools advertised by MCP for reference resolution,
-commentary, parallels, Factbook, notes, ingestion status, diagnostics, and
-scholar-authority workflows.
+The rest cover PDF ingestion, diagnostics, and scholar-authority workflows.
+
+Eighteen more tools answer by reading Logos live: passage text, guides, word
+studies, lexicon entries, commentary, cross-references, parallels, Factbook,
+notes, and full-text search. The server leaves them out unless
+`RE_LIVE_LOOKUPS=true`, and a call to one by name says what to use instead.
 
 ### Academic Journal Plugin (`academic-journal`, 9 tools)
 
@@ -176,15 +177,18 @@ plugin-ingested material:
 ## Key Patterns for Using These Tools
 
 **Finding content**: Start with `find_passages` for corpus search and
-`similar_to` for "more like this." Use `logos.search`,
-`academic-journal.search_papers`, or `yourcloudlibrary.search_catalog` when the
-source-specific service is the authority. Use `get_passage_context` around
-corpus hits.
+`similar_to` for "more like this." Use `get_passage_context` around corpus
+hits. Go to a source (`logos.library`, `academic-journal.search_papers`,
+`yourcloudlibrary.search_catalog`) to see whether it has a title worth
+ingesting, not to answer the question.
 
-**Studying a Bible passage**: Use `logos.passage_text` for the text,
-`logos.exegetical_guide` for original-language analysis,
-`logos.commentary` for scholarly commentary, and
-`logos.cross_references` or `logos.parallel_passages` for related texts.
+**Looking up a word**: Use `lookup_entry` for its entries in the stored lexicons
+and dictionaries. If the work you want is not stored, the tool says so; check
+that the source has it, then offer to ingest it.
+
+**Studying a Bible passage**: Use `find_passages` for the stored editions and
+commentaries, `lookup_entry` for the words, and `find_lemma` for where else a
+Hebrew word occurs.
 
 **Building knowledge**: Use `upsert_entity` to track
 people/places/concepts, `upsert_event` for temporal events, and `upsert_edge`

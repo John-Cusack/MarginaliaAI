@@ -33,6 +33,7 @@ class ToolCatalog:
         self._listeners: list[Any] = []
         self._allowed: frozenset[str] | None = None
         self._packs_open = False
+        self._withheld: frozenset[str] = frozenset()
         self.changed_version = 0
 
     def restrict(
@@ -48,7 +49,21 @@ class ToolCatalog:
         self._allowed = allowed
         self._packs_open = packs_open
 
+    def withhold(self, names: frozenset[str]) -> None:
+        """Keep *names* off the surface, whatever the allowlist says.
+
+        Holds the tools that read a remote service while live lookups are off.
+        Separate from `restrict`, which lists what a deployment means to offer:
+        a plugin installed tomorrow can bring a live tool nobody has listed.
+        """
+        self._withheld = names
+
+    def withholds(self, name: str) -> bool:
+        return name in self._withheld
+
     def allows(self, name: str) -> bool:
+        if name in self._withheld:
+            return False
         if self._allowed is None or name in self._allowed:
             return True
         return self._packs_open and name in self._pack_handlers

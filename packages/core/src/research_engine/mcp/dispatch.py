@@ -38,6 +38,7 @@ from research_engine.mcp.tools import (
     list_filters,
     llm_usage,
     locate_passage,
+    lookup_entry,
     plugins_status,
     provenance_of,
     query_extractions,
@@ -108,6 +109,8 @@ CORE_TOOL_MODULES = [
     get_document_outline,
     read_node,
     locate_passage,
+    # A headword to its entry in every reference work stored here.
+    lookup_entry,
     # Below the passage: a lemma to the verses that hold it.
     find_lemma,
     resolve_entity,
@@ -158,10 +161,37 @@ CORE_TOOL_MODULES = [
 _CORE_TOOL_MAP = {module.TOOL_NAME: module for module in CORE_TOOL_MODULES}
 
 
+def _live_lookup_refusal(tool_id: str) -> str:
+    """What to do instead, for a caller that knew the tool's name anyway."""
+    return (
+        f"{tool_id} reads a remote service, and live lookups are off. Answer "
+        f"from the local library with find_passages or lookup_entry. If the "
+        f"work is not stored, say so and offer to ingest it. The owner can set "
+        f"RE_LIVE_LOOKUPS=true to turn live lookups on."
+    )
+
+
+def _withhold_live_lookups(catalog: ToolCatalog, container: Any, registry: Any) -> None:
+    """Hold back the installed packs' live tools unless the owner wants them."""
+    settings = getattr(container, "settings", None)
+    live: frozenset[str] = frozenset()
+    if registry is not None and not getattr(settings, "live_lookups", False):
+        live = frozenset(
+            tool_id
+            for tool_id, spec in registry.get_mcp_tool_specs().items()
+            if spec.live_lookup
+        )
+    catalog.withhold(live)
+    if live:
+        logger.info("live_lookup_tools_withheld", tools=sorted(live))
+
+
 def _check_exposed(container: Any, tool_id: str) -> None:
     """Refuse a tool the server's profile does not list (by its listed id)."""
     catalog = getattr(container, "tool_catalog", None)
     if isinstance(catalog, ToolCatalog) and not catalog.allows(tool_id):
+        if catalog.withholds(tool_id):
+            raise PermissionError(_live_lookup_refusal(tool_id))
         raise PermissionError(f"Tool not exposed by this server's profile: {tool_id}")
 
 
@@ -441,6 +471,7 @@ def refresh_pack_tools(container: Any) -> ToolCatalog:
         logger.warning("pack_refresh_without_registry")
         return catalog
     pack_defs, pack_handlers = _build_pack_entries(registry, plugin_loader)
+    _withhold_live_lookups(catalog, container, registry)
     catalog.replace_packs(pack_defs, pack_handlers)
     tool_def, handler = _find_passages_entry(container, registry)
     catalog.update_core_tool(tool_def, handler)
@@ -470,6 +501,7 @@ def _register_all(server: Server, container: Any) -> None:
     if allowed is not None:
         logger.info("mcp_tools_restricted", tools=sorted(allowed))
     catalog.set_core(*_build_core_entries(container, registry))
+    _withhold_live_lookups(catalog, container, registry)
     if registry is not None:
         catalog.replace_packs(*_build_pack_entries(registry, plugin_loader))
 
@@ -518,6 +550,10 @@ def _register_all(server: Server, container: Any) -> None:
     async def handle_call_tool(name: str, arguments: dict[str, Any]) -> list[dict[str, Any]]:
         _track_session()
         handler = catalog.handler(name)
+        if handler is None and catalog.withholds(name):
+            return [{"type": "text", "text": json.dumps(
+                envelope("live_lookups_off", _live_lookup_refusal(name))
+            )}]
         if handler is None:
             return [{"type": "text", "text": json.dumps(
                 await unknown_tool_envelope(container, name), default=str

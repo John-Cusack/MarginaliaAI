@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from research_engine.mcp.profiles import resolve_tool_allowlist
+
 
 async def server_instructions(container: Any) -> str:
     """Render the instructions from what the container knows at startup."""
@@ -21,13 +23,45 @@ async def server_instructions(container: Any) -> str:
     settings = getattr(container, "settings", None)
     profile = getattr(settings, "mcp_profile", None)
     ingest_dirs = [str(p) for p in getattr(settings, "resolved_ingest_dirs", None) or []]
+    allowed = resolve_tool_allowlist(settings)
     return render_instructions(
         documents=documents,
         passages=passages,
         plugins=plugins,
         profile=profile,
         ingest_dirs=ingest_dirs,
+        entry_lookup=allowed is None or "lookup_entry" in allowed,
     )
+
+
+def _local_first(*, read_only: bool, entry_lookup: bool) -> str:
+    """The rule no one tool can state: answer from what is stored here.
+
+    `entry_lookup` is whether this server lists `lookup_entry`; a profile that
+    leaves it out must not be told to call it.
+    """
+    lines = ["Answer from what is stored in this corpus."]
+    if entry_lookup:
+        lines.append("lookup_entry finds a word's entry in the stored lexicons and dictionaries.")
+    if read_only:
+        lines.append(
+            "If a work the question needs is not stored, say which one and "
+            "answer from what is stored."
+        )
+    else:
+        lines.append(
+            "Go to an outside source (Logos, Kindle, a journal index) for two "
+            "things only: to see whether it has a title, and to ingest a work "
+            "into the corpus. Do not read an outside source to answer a "
+            "question. If a work the question needs is not stored, say which "
+            "one, answer from what is stored, and offer to ingest it. Ingest "
+            "only when asked."
+        )
+    lines.append(
+        "Say which stored works an answer rests on, so a gap in the corpus is "
+        "not mistaken for a gap in the evidence."
+    )
+    return " ".join(lines)
 
 
 def render_instructions(
@@ -37,6 +71,7 @@ def render_instructions(
     plugins: list[str],
     profile: str | None = None,
     ingest_dirs: list[str] | tuple[str, ...] = (),
+    entry_lookup: bool = True,
 ) -> str:
     read_only = profile == "reference"
     where = ", ".join(ingest_dirs) if ingest_dirs else "the configured ingest folder"
@@ -92,6 +127,8 @@ def render_instructions(
         "and what restores it. Tell the user when results are degraded, and relay "
         "the note."
     )
+
+    parts.append(_local_first(read_only=read_only, entry_lookup=entry_lookup))
 
     parts.append(
         'A tool never raises. It returns {"error": {"code", "message", "details", '

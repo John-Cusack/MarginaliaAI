@@ -20,6 +20,24 @@ if TYPE_CHECKING:
     from research_engine.ports.repositories import Transaction
 
 
+def names_work(work: str) -> sa.ColumnElement[bool]:
+    """Whether a document is the work someone named.
+
+    Every word of *work* has to appear in the title, the abbreviation its
+    source gives it, or the source id, in any order: "lexham lexicon" names
+    the Lexham Research Lexicon.
+    """
+    described = sa.func.concat_ws(
+        " ",
+        documents.c.title,
+        documents.c.metadata.op("->>")("abbreviated_title"),
+        documents.c.source,
+    )
+    return sa.and_(
+        sa.true(), *(described.icontains(word, autoescape=True) for word in work.split())
+    )
+
+
 class PGDocumentRepo:
     def __init__(self, engine: AsyncEngine) -> None:
         self._engine = engine
@@ -94,6 +112,18 @@ class PGDocumentRepo:
                 )
             ).all()
         return [self._to_domain(row) for row in rows]
+
+    async def find_work_titles(self, work: str, *, limit: int = 20) -> list[str]:
+        """Titles of the stored works *work* names. See `names_work`."""
+        stmt = (
+            sa.select(sa.func.coalesce(documents.c.title, documents.c.source).label("title"))
+            .where(names_work(work))
+            .distinct()
+            .order_by("title")
+            .limit(limit)
+        )
+        async with self._engine.connect() as conn:
+            return list((await conn.execute(stmt)).scalars())
 
     async def get_many(self, doc_ids: list[UUID]) -> list[Document]:
         """Several documents in one round trip.

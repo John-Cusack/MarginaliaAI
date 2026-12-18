@@ -54,6 +54,7 @@ from research_engine.services.argument import (
 )
 from research_engine.services.diagnostics import PGDiagnosticsRepo
 from research_engine.services.entities.service import EntityService
+from research_engine.services.entries import EntryLookup
 from research_engine.services.events.service import EventService
 from research_engine.services.extraction.executor import ExtractionExecutor
 from research_engine.services.extraction.postprocess import RecordEnricher
@@ -113,6 +114,7 @@ class Container:
     #: Word index lookups. Built once here so the `find_lemma` tool does not
     #: reach past the container for the engine to construct it with.
     lemma_lookup: LemmaLookup
+    entry_lookup: EntryLookup
     #: Corpus coverage stats over `core.documents`, read by `corpus_stats`.
     diagnostics_repo: PGDiagnosticsRepo
     claims: PGClaimRepo
@@ -558,6 +560,7 @@ async def build_container(settings: Settings) -> Container:
         entity_service=entity_service,
         event_service=event_service,
         lemma_lookup=lemma_lookup,
+        entry_lookup=EntryLookup(document_nodes_repo, docs),
         diagnostics_repo=diagnostics_repo,
         claims=claims_repo,
         claim_audit_service=claim_audit_service,

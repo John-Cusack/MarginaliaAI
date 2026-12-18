@@ -36,7 +36,9 @@ class ToolSpec:
     description: str
     input_schema: dict[str, Any]
     plugin: str
-
+    #: Answers by reading a remote service rather than the local library, so
+    #: the server withholds it unless `RE_LIVE_LOOKUPS` is on.
+    live_lookup: bool = False
 
 
 class PluginRegistryStage:
@@ -358,6 +360,7 @@ class PluginRegistry:
             input_schema=getattr(handler, "_tool_input_schema", None)
             or input_schema
             or {},
+            live_lookup=bool(getattr(handler, "_tool_live_lookup", False)),
         )
         self._touch()
 
