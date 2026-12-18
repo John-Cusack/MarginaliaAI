@@ -8,6 +8,10 @@ one; this file is about the server that would hold it.
 from __future__ import annotations
 
 import importlib.util
+import shutil
+import tempfile
+import uuid
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -26,7 +30,6 @@ from research_engine.config.settings import Settings
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
-    from pathlib import Path
 
     from research_engine.adapters.storage.postgres.server import DatabaseHandle
 
@@ -40,14 +43,21 @@ pytestmark = [
 
 
 @pytest.fixture(scope="module")
-def embedded(tmp_path_factory: pytest.TempPathFactory) -> Iterator[DatabaseHandle]:
-    data_dir: Path = tmp_path_factory.mktemp("embedded") / "postgres"
-    settings = Settings(db_url=None, data_dir=data_dir.parent, db_dir=data_dir, _env_file=None)
-    handle = resolve_database(settings)
+def embedded() -> Iterator[DatabaseHandle]:
+    # Not pytest's tmp_path, which is created owner-only. On Windows that is
+    # an access list naming the owner, and an administrator's folders belong
+    # to the Administrators group, which initdb gives up before it starts. It
+    # then cannot see into the folder and fails with "could not create
+    # directory ...: File exists". An ordinary folder is what an install has.
+    root = Path(tempfile.gettempdir()) / f"marginalia-embedded-{uuid.uuid4().hex[:8]}"
+    root.mkdir()
+    data_dir = root / "postgres"
+    settings = Settings(db_url=None, data_dir=root, db_dir=data_dir, _env_file=None)
     try:
-        yield handle
+        yield resolve_database(settings)
     finally:
         stop_embedded(data_dir)
+        shutil.rmtree(root, ignore_errors=True)
 
 
 async def test_a_fresh_install_comes_up_migrated_with_every_extension(
