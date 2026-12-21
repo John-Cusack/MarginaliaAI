@@ -134,7 +134,13 @@ class Rereader:
         return made
 
     async def read_page(
-        self, document_text: str, identifier: str, span: PageSpan, label: str | None
+        self,
+        document_text: str,
+        identifier: str,
+        span: PageSpan,
+        label: str | None,
+        *,
+        focus: Sequence[tuple[int, int]] | None = None,
     ) -> PageOutcome:
         assert span.start is not None and span.end is not None
         outcome = PageOutcome(index=span.page, label=label, start=span.start, end=span.end)
@@ -184,8 +190,19 @@ class Rereader:
             return outcome
         alignment = align(base, others)
         page_name = f"{identifier}:n{span.page}"
+        local = None
+        if focus is not None:
+            local = [
+                (max(0, a - span.start), min(span.end, b) - span.start)
+                for a, b in focus
+                if a < span.end and b > span.start
+            ]
         decisions = await decide(
-            alignment, self.rules, page=page_name, image=str(image) if image else None
+            alignment,
+            self.rules,
+            page=page_name,
+            image=str(image) if image else None,
+            focus=local,
         )
         consensus = assemble(alignment, decisions, page=page_name)
         if 1 + len(others) < self.min_readers and consensus.text:

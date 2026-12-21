@@ -66,6 +66,8 @@ class DisputeContext:
     right: str
     image: str | None = None
     box: Box | None = None
+    #: Whether the dispute touches a place the re-read was asked about.
+    focus: bool = True
 
 
 @dataclass(frozen=True)
@@ -91,6 +93,10 @@ class Decision:
     reason: str
     #: Raw span of the base reading this decision replaces (page-local).
     base_raw: tuple[int, int]
+    #: Where the dispute is on the page image, when a reader gave boxes.
+    box: Box | None = None
+    #: The agreed words either side, to find the dispute by.
+    context: tuple[str, str] = ("", "")
 
 
 class MajorityRule:
@@ -160,16 +166,55 @@ class Chooser(Protocol):
     async def pick(self, ctx: DisputeContext) -> tuple[int, str] | None: ...
 
 
-class ChooserRule:
-    """Hands the dispute to a chooser and keeps it to the candidates."""
+def structural(candidates: Sequence[Candidate]) -> bool:
+    """Whether the readers disagree about what text is here, not how it reads.
 
-    def __init__(self, chooser: Chooser, *, max_chars: int = 80) -> None:
+    One reader has nothing, or one reading is far longer than another: a
+    line read in another order, a running head or signature one engine put
+    elsewhere. Looking at the marked stretch of the page cannot settle that.
+    """
+    lengths = [len(c.key) for c in candidates]
+    if min(lengths) == 0:
+        return True
+    return max(lengths) - min(lengths) > max(3, max(lengths) // 2)
+
+
+class ChooserRule:
+    """Hands the dispute to a chooser and keeps it to the candidates.
+
+    Judges that look at the page get only disputes about how a stretch of
+    text reads (`structural` ones are left uncertain); a file of
+    adjudications, written by someone who looked, may settle any dispute.
+    A judge that may not overrule (a small local model) can break a tie or
+    side with the reading most readers gave, never pick one with less
+    support: on the Correspondance it chose a lone reader against two and
+    was wrong both times it was checked.
+    """
+
+    def __init__(
+        self,
+        chooser: Chooser,
+        *,
+        max_chars: int = 80,
+        structural_too: bool = False,
+        may_overrule: bool = True,
+        focus_only: bool = False,
+    ) -> None:
         self.chooser = chooser
         self.name = chooser.name
         self.max_chars = max_chars
+        self.structural_too = structural_too
+        self.may_overrule = may_overrule
+        self.focus_only = focus_only
+        #: Picks refused because they went against the readers' plurality.
+        self.overruled = 0
 
     async def choose(self, ctx: DisputeContext) -> Choice | None:
         if max(len(c.key) for c in ctx.candidates) > self.max_chars:
+            return None
+        if not self.structural_too and structural(ctx.candidates):
+            return None
+        if self.focus_only and not ctx.focus:
             return None
         picked = await self.chooser.pick(ctx)
         if picked is None:
@@ -177,6 +222,10 @@ class ChooserRule:
         index, reason = picked
         if not 0 <= index < len(ctx.candidates):
             return None  # a chooser can only pick, never propose
+        most = max(len(c.readers) for c in ctx.candidates)
+        if not self.may_overrule and len(ctx.candidates[index].readers) < most:
+            self.overruled += 1
+            return None
         return Choice(index, self.name, reason)
 
 
@@ -254,12 +303,18 @@ async def decide(
     *,
     page: str = "",
     image: str | None = None,
+    focus: Sequence[tuple[int, int]] | None = None,
 ) -> list[Decision]:
-    """One decision per dispute, in page order."""
+    """One decision per dispute, in page order.
+
+    *focus*: raw ranges of the base reading the re-read was asked about; a
+    dispute touching none of them is out of focus (see `ChooserRule`).
+    """
     decisions = []
     for dispute in alignment.disputes:
         candidates = candidates_for(alignment, dispute)
         left, right = _context(alignment, dispute)
+        lo, hi = _base_raw(alignment, dispute)
         ctx = DisputeContext(
             page=page,
             dispute=dispute,
@@ -268,6 +323,7 @@ async def decide(
             right=right,
             image=image,
             box=_box(alignment, dispute),
+            focus=focus is None or any(a <= hi and lo <= b for a, b in focus),
         )
         choice = None
         for rule in rules:
@@ -285,6 +341,8 @@ async def decide(
                     choice.rule,
                     choice.reason,
                     base_raw,
+                    ctx.box,
+                    (left, right),
                 )
             )
             continue
@@ -304,6 +362,8 @@ async def decide(
                 if chosen != 0 or len(tied) == 1
                 else "no rule decided and no reading had more support; kept the library's reading",
                 base_raw,
+                ctx.box,
+                (left, right),
             )
         )
     return decisions

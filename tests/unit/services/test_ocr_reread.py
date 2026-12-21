@@ -459,6 +459,91 @@ async def test_chooser_rule_sees_page_and_place():
     assert [c.text for c in candidates_for(alignment, alignment.disputes[0])] == ["1", "4"]
 
 
+async def test_page_judges_leave_structural_disputes_alone():
+    from research_engine.services.ocr.consensus import Candidate, structural
+
+    def cands(*keys):
+        return [Candidate(key=k, text=k, readers=["r"]) for k in keys]
+
+    assert structural(cands("Bonaparte.", ""))
+    assert structural(cands("7289", "BOXAPARTE.7289"))
+    assert not structural(cands("quelle", "qu'elle"))
+    assert not structural(cands('1"', "17"))
+
+    class Judge:
+        name = "judge"
+        calls = 0
+
+        async def pick(self, ctx):
+            Judge.calls += 1
+            return 0, "looked"
+
+    base = Reading("library", "Archives de l'Empire. Bonaparte. 7289. Au citoyen")
+    alignment = align(base, [Reading("k", "Archives de l'Empire. 7289. Au citoyen")])
+    [decision] = await decide(alignment, [ChooserRule(Judge())], image="/p.jpg")
+    assert decision.kind == "uncertain" and Judge.calls == 0
+    [decision] = await decide(alignment, [ChooserRule(Judge(), structural_too=True)])
+    assert decision.kind == "tie_break" and Judge.calls == 1
+
+
+async def test_a_judge_that_may_not_overrule_only_breaks_ties():
+    class Lone:
+        name = "vlm"
+
+        async def pick(self, ctx):
+            return [c.text for c in ctx.candidates].index("quelle"), "looked"
+
+    base = Reading("library", "Croyez-vous quelle nous mènera")
+    others = [Reading(r, "Croyez-vous qu'elle nous mènera") for r in ("a", "b")]
+    rule = ChooserRule(Lone(), may_overrule=False)
+    [decision] = await decide(align(base, others), [rule], image="/p.jpg")
+    assert decision.kind == "uncertain" and rule.overruled == 1
+    assert decision.candidates[decision.chosen].text == "qu'elle"
+    # Out of focus, it is not asked at all.
+    [decision] = await decide(
+        align(base, others[:1]),
+        [ChooserRule(Lone(), focus_only=True)],
+        image="/p.jpg",
+        focus=[(0, 5)],
+    )
+    assert decision.kind == "uncertain"
+    # Against one other reader it is a tie, which it may break.
+    [decision] = await decide(align(base, others[:1]), [rule], image="/p.jpg")
+    assert decision.kind == "tie_break" and decision.candidates[decision.chosen].text == "quelle"
+
+
+async def test_vision_judge_counts_only_an_answer_given_twice(tmp_path: Path):
+    from PIL import Image
+
+    from research_engine.adapters.ocr.judges import OllamaJudge
+    from research_engine.services.ocr.consensus import Candidate, DisputeContext
+
+    image = tmp_path / "p.jpg"
+    Image.new("RGB", (200, 200), "white").save(image)
+
+    class Biased(OllamaJudge):
+        async def _ask(self, ctx, image):
+            return 1  # always the second option
+
+    class Reader(OllamaJudge):
+        async def _ask(self, ctx, image):
+            return [c.text for c in ctx.candidates].index("17")
+
+    ctx = DisputeContext(
+        page="p",
+        dispute=None,
+        candidates=[Candidate('1"', '1"', ["library"]), Candidate("17", "17", ["a", "b"])],
+        left="le",
+        right="brumaire",
+        image=str(image),
+        box=(10, 10, 50, 30),
+    )
+    biased = Biased()
+    assert await biased.pick(ctx) is None and biased.inconsistent == 1
+    index, reason = await Reader().pick(ctx)
+    assert index == 1 and "twice" in reason
+
+
 # --- reading cache and batch reading ---------------------------------------
 
 

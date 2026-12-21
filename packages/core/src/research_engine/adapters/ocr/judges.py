@@ -21,6 +21,7 @@ import hashlib
 import io
 import json
 import re
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -88,6 +89,13 @@ def answer_index(answer: str, count: int) -> int | None:
 
 
 class OllamaJudge:
+    """A local vision model picks among candidates, asked twice.
+
+    Small vision models lean towards one option letter. The question is put
+    a second time with the options in reverse order, and an answer counts
+    only when both askings name the same reading.
+    """
+
     def __init__(
         self, model: str = "gemma3:4b", host: str = "http://127.0.0.1:11434", timeout: float = 120.0
     ) -> None:
@@ -95,11 +103,10 @@ class OllamaJudge:
         self.host = host.rstrip("/")
         self.timeout = timeout
         self.name = f"vlm:{model}"
+        #: Disputes where the two askings disagreed, for the report.
+        self.inconsistent = 0
 
-    async def pick(self, ctx: DisputeContext) -> tuple[int, str] | None:
-        if ctx.image is None or ctx.box is None:
-            return None
-        image = base64.b64encode(crop(Path(ctx.image), ctx.box)).decode()
+    async def _ask(self, ctx: DisputeContext, image: str) -> int | None:
         payload = {
             "model": self.model,
             "stream": False,
@@ -110,10 +117,21 @@ class OllamaJudge:
             response = await client.post(f"{self.host}/api/chat", json=payload)
             response.raise_for_status()
         reply = response.json().get("message", {}).get("content", "")
-        index = answer_index(reply, len(ctx.candidates))
-        if index is None:
+        return answer_index(reply, len(ctx.candidates))
+
+    async def pick(self, ctx: DisputeContext) -> tuple[int, str] | None:
+        if ctx.image is None or ctx.box is None:
             return None
-        return index, f"{self.model} chose option {LETTERS[index]} looking at the page"
+        image = base64.b64encode(crop(Path(ctx.image), ctx.box)).decode()
+        first = await self._ask(ctx, image)
+        if first is None:
+            return None
+        flipped = replace(ctx, candidates=list(reversed(ctx.candidates)))
+        second = await self._ask(flipped, image)
+        if second is None or len(ctx.candidates) - 1 - second != first:
+            self.inconsistent += 1
+            return None
+        return first, f"{self.model} chose «{ctx.candidates[first].text}» twice, options reordered"
 
 
 class ClaudeJudge:

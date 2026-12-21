@@ -97,6 +97,14 @@ def reread(
         None, "--vlm", help="Ollama vision model that may pick among candidates, e.g. gemma3:4b."
     ),
     ollama_host: str = typer.Option("http://127.0.0.1:11434", "--ollama-host"),
+    judge_only_chosen: bool = typer.Option(
+        False,
+        "--judge-only-chosen",
+        help=(
+            "Give --vlm and --claude only the disputes that touch the places chosen with "
+            "--at, --quote or --offsets-file; the rest of each page is still compared and marked."
+        ),
+    ),
     claude: bool = typer.Option(
         False,
         "--claude",
@@ -218,11 +226,22 @@ def _build_rules(
     ]
     rules: list[Any] = [MajorityRule(), VocabularyRule(vocabulary_from(texts))]
     if options["adjudications"]:
-        rules.append(ChooserRule(FileJudge(options["adjudications"])))
+        rules.append(ChooserRule(FileJudge(options["adjudications"]), structural_too=True))
     if options["vlm"]:
-        rules.append(ChooserRule(OllamaJudge(options["vlm"], options["ollama_host"])))
+        rules.append(
+            ChooserRule(
+                OllamaJudge(options["vlm"], options["ollama_host"]),
+                may_overrule=False,
+                focus_only=options["judge_only_chosen"],
+            )
+        )
     if options["claude"]:
-        rules.append(ChooserRule(ClaudeJudge(container.llm, options["claude_model"])))
+        rules.append(
+            ChooserRule(
+                ClaudeJudge(container.llm, options["claude_model"]),
+                focus_only=options["judge_only_chosen"],
+            )
+        )
     exported: list[dict[str, Any]] = []
     folder = options["export_disputes"]
     if folder is not None:
@@ -329,7 +348,9 @@ async def _reread(document_id: UUID, options: dict[str, Any]) -> dict[str, Any]:
             if span is None or span.start is None or span.end is None:
                 console.print(f"[yellow]page n{index} is not located in the text; skipped[/yellow]")
                 continue
-            outcome = await rereader.read_page(text, ident, span, labels[index])
+            outcome = await rereader.read_page(
+                text, ident, span, labels[index], focus=intervals or None
+            )
             outcomes.append(outcome)
             state = outcome.skipped or (
                 f"{len(outcome.consensus.decisions)} disputes" if outcome.consensus else "-"
@@ -407,6 +428,14 @@ async def _reread(document_id: UUID, options: dict[str, Any]) -> dict[str, Any]:
             "length_change": len(spliced.text) - len(text),
             "readings_reused": {r.name: r.hits for r in readers if hasattr(r, "hits")},
             "exported_disputes": len(exported),
+            "judge_inconsistent": {
+                rule.name: rule.chooser.inconsistent
+                for rule in rules
+                if hasattr(getattr(rule, "chooser", None), "inconsistent")
+            },
+            "judge_refused_against_plurality": {
+                rule.name: rule.overruled for rule in rules if getattr(rule, "overruled", 0)
+            },
             "downloaded": {
                 "files": len(archive.fetched),
                 "bytes": sum(n for _, n in archive.fetched),
@@ -434,6 +463,8 @@ async def _reread(document_id: UUID, options: dict[str, Any]) -> dict[str, Any]:
                             "candidates": [
                                 {"text": c.text, "readers": c.readers} for c in d.candidates
                             ],
+                            "box": list(d.box) if d.box else None,
+                            "context": list(d.context),
                         }
                         for d in (o.consensus.decisions if o.consensus else [])
                     ],
