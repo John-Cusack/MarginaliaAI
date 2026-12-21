@@ -25,6 +25,37 @@
   An unknown key was dropped without a word, so `{"date_range": ...}`, the MCP
   tool's spelling, searched the whole corpus.
 
+### Transcription assessments, supersession and `replace_document`
+
+Requires migrations `021_text_assessments` and `022_document_supersession`
+(`research-engine db upgrade`); the server refuses to start on an older schema.
+
+- A document can carry one transcription assessment: the marks an OCR reader
+  could not confirm (`uncertain`, `gap`, `tie_break`, `figure`, `table_cell`,
+  each with free-text `reason` and optional `candidates`), in canonical
+  character offsets, bound to the SHA-256 of the canonical text. Marks live per
+  document, so they survive `reindex chunks`. `ingest_drafts(assessment=...)`
+  writes it with the document; re-ingesting unchanged text with a new
+  assessment replaces only the assessment.
+- `verify_quote`, `find_passages` (on the hit and, separately, on its
+  `window`) and `get_passage_context` report `transcription: {assessed,
+  status, overlaps}`. `assessed: false` (`not_assessed`, `incomplete`,
+  `stale`) is distinct from "assessed, nothing marked". Tiers are unchanged;
+  `work_cite`, work verification and `claim_upsert` forward overlaps as
+  warnings (`AUTH_QUOTE_TRANSCRIPTION_UNCERTAIN`,
+  `ANCHOR_TRANSCRIPTION_UNCERTAIN`).
+- `research-engine documents replace OLD_ID payload.json` and the SDK's
+  `IngestionClient.replace_document(...)` replace a document with a new
+  transcription in one transaction: cited spans move when their quote and
+  surrounding context place them unambiguously, citers are re-verified at
+  the destination, and the old document is deleted — or kept with
+  `documents.superseded_by` set when a span could not move or a frozen work
+  revision cites it. Retries with the same bundle digest return the first
+  report. A pack may only replace documents of a type it registered.
+- Superseded documents drop out of keyword, vector and similarity search and
+  of corpus-wide quote discovery; `verify_quote`, `get_document` and
+  `get_passage_context` on one by id still work and warn `SOURCE_SUPERSEDED`.
+
 ## 0.6.3 — 2026-12-17
 
 ### The README's install works as written, wherever it is followed

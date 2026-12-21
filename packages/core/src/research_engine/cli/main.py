@@ -43,6 +43,7 @@ from research_engine.cli.backup import backup_app
 from research_engine.cli.config import config_app
 from research_engine.cli.database import database_app
 from research_engine.cli.doctor import doctor_app
+from research_engine.cli.documents import documents_app
 from research_engine.cli.embed_server import embed_server_app
 from research_engine.cli.embeddings import embeddings_app
 from research_engine.cli.eval import eval_app
@@ -69,6 +70,7 @@ app.add_typer(backup_app, name="backup", help="Backup and restore.")
 app.add_typer(config_app, name="config", help="Inspect configuration.")
 app.add_typer(database_app, name="db", help="Manage the database schema.")
 app.add_typer(doctor_app, name="doctor", help="Check the corpus against its invariants.")
+app.add_typer(documents_app, name="documents", help="Replace whole documents.")
 app.add_typer(embeddings_app, name="embeddings", help="Embedding coverage and repair.")
 app.add_typer(models_app, name="models", help="Download and inspect the local models.")
 app.add_typer(embed_server_app, name="embed-server", help="Serve embedding and reranking from this machine's GPU.")

@@ -36,6 +36,7 @@ from research_engine.adapters.storage.postgres.repositories import (
     PGPassageRepo,
     PGPluginActivationRepo,
     PGSourceSpanRepo,
+    PGTextAssessmentRepo,
     PGWaiverRepo,
     PGWorkBlockRepo,
     PGWorkLinkRepo,
@@ -59,10 +60,12 @@ from research_engine.services.extraction.executor import ExtractionExecutor
 from research_engine.services.extraction.postprocess import RecordEnricher
 from research_engine.services.ingestion.dispatch import ModuleDispatcher
 from research_engine.services.ingestion.orchestrator import IngestionOrchestrator
+from research_engine.services.ingestion.replace import DocumentReplacer
 from research_engine.services.search.hit_source import HitSourceReader
 from research_engine.services.search.hybrid import HybridSearchService
 from research_engine.services.search.windows import PassageWindowReader
 from research_engine.services.verification import QuoteVerifier
+from research_engine.services.verification.transcription import TranscriptionService
 from research_engine.services.words import LemmaLookup
 from research_engine.services.works.attach import CitationService
 from research_engine.services.works.cite import WorkCiter
@@ -107,6 +110,12 @@ class Container:
     ingestion: IngestionOrchestrator
     search: HybridSearchService
     verification: QuoteVerifier
+    #: Transcription assessments: written at ingest, reported on every
+    #: interval verification, search and context reads hand back.
+    transcriptions: TranscriptionService
+    #: `replace_document`: the one operation that swaps a document for a new
+    #: transcription and moves its citations, shared by the CLI and the SDK.
+    document_replacer: DocumentReplacer
     extraction: ExtractionExecutor
     entity_service: EntityService
     event_service: EventService
@@ -342,14 +351,20 @@ async def build_container(settings: Settings) -> Container:
         ),
     )
 
+    tx_factory = partial(transaction, sql_engine)
+    transcriptions = TranscriptionService(
+        PGTextAssessmentRepo(sql_engine),
+        document_texts_repo,
+        transaction_factory=tx_factory,
+    )
     quote_verifier = QuoteVerifier(
         document_texts=document_texts_repo,
         passages=passages_repo,
         documents=docs,
         document_nodes=document_nodes_repo,
+        transcriptions=transcriptions,
     )
     spans_repo = PGSourceSpanRepo(sql_engine)
-    tx_factory = partial(transaction, sql_engine)
     claims_repo = PGClaimRepo(sql_engine)
     editions_repo = PGEditionRepo(sql_engine)
     claim_audit_service = ClaimAuditService(claims_repo)
@@ -479,6 +494,7 @@ async def build_container(settings: Settings) -> Container:
         hit_sources=HitSourceReader(
             documents=docs, document_texts=document_texts_repo
         ),
+        transcriptions=transcriptions,
     )
 
     # Dispatcher with built-in modules
@@ -499,6 +515,7 @@ async def build_container(settings: Settings) -> Container:
         document_nodes=document_nodes_repo,
         editions=editions_repo,
         forbidden_roots=[settings.vault_dir] if settings.vault_dir else [],
+        transcriptions=transcriptions,
     )
 
     # Plugin-facing adapters are the only objects crossing the SDK boundary.
@@ -508,7 +525,10 @@ async def build_container(settings: Settings) -> Container:
     extraction_client = ExtractionServiceAdapter(
         extraction_service, passages_repo, extractions_repo
     )
-    ingestion_client = IngestionServiceAdapter(ingestion_service, registry)
+    document_replacer = DocumentReplacer(engine=sql_engine, orchestrator=ingestion_service)
+    ingestion_client = IngestionServiceAdapter(
+        ingestion_service, registry, replacer=document_replacer
+    )
 
     # Plugin loader
     plugin_loader = PluginLoader(
@@ -554,6 +574,8 @@ async def build_container(settings: Settings) -> Container:
         ingestion=ingestion_service,
         search=search_service,
         verification=quote_verifier,
+        transcriptions=transcriptions,
+        document_replacer=document_replacer,
         extraction=extraction_service,
         entity_service=entity_service,
         event_service=event_service,

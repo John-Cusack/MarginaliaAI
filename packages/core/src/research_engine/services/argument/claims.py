@@ -10,6 +10,7 @@ from research_engine.domain.claims import (
     AnchorDraft,
     AnchorRole,
     AnchorVerifyStatus,
+    ClaimFinding,
     ClaimWriteResult,
 )
 from research_engine.domain.entities import EntityDraft
@@ -29,6 +30,55 @@ if TYPE_CHECKING:
     from research_engine.services.argument.rules import ClaimAuditService
     from research_engine.services.entities.service import EntityService
     from research_engine.services.verification.quote import QuoteVerification, QuoteVerifier
+
+
+def _transcription_findings(
+    ref: str, verified: Sequence[_VerifiedAnchor]
+) -> list[ClaimFinding]:
+    """Forward what verification said about each anchor's source text.
+
+    Warnings only: the anchor's `verify_status` is the textual tier and stays
+    so. A claim resting on an OCR reading the transcription marked uncertain,
+    or on a superseded document, should say so where it is written.
+    """
+    findings: list[ClaimFinding] = []
+    for index, item in enumerate(verified):
+        transcription = item.verification.transcription
+        if transcription is not None and transcription.overlaps:
+            findings.append(
+                ClaimFinding(
+                    rule_id="ANCHOR_TRANSCRIPTION_UNCERTAIN",
+                    severity="warning",
+                    claim_ref=ref,
+                    message=f"Anchor {index} quotes text the source's "
+                    "transcription marks as not confirmed; check it against "
+                    "the page.",
+                    detail={
+                        "anchor_index": index,
+                        "overlaps": [
+                            mark.model_dump(mode="json")
+                            for mark in transcription.overlaps
+                        ],
+                    },
+                )
+            )
+        if "SOURCE_SUPERSEDED" in item.verification.warnings:
+            location = item.verification.location
+            findings.append(
+                ClaimFinding(
+                    rule_id="ANCHOR_SOURCE_SUPERSEDED",
+                    severity="warning",
+                    claim_ref=ref,
+                    message=f"Anchor {index} cites a superseded document.",
+                    detail={
+                        "anchor_index": index,
+                        "superseded_by": str(location.superseded_by)
+                        if location and location.superseded_by
+                        else None,
+                    },
+                )
+            )
+    return findings
 
 
 class ClaimWriteRefused(ValueError):
@@ -141,7 +191,7 @@ class ClaimService:
             claim=claim,
             edges=written_edges,
             anchors=written_anchors,
-            findings=audit.findings,
+            findings=[*audit.findings, *_transcription_findings(claim.ref, verified)],
         )
 
     @staticmethod

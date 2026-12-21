@@ -1,5 +1,8 @@
 """Postgres repository implementations."""
 
+from research_engine.adapters.storage.postgres.repositories.assessments import (
+    PGTextAssessmentRepo,
+)
 from research_engine.adapters.storage.postgres.repositories.authored import (
     PGWorkRepo,
     PGWorkRevisionRepo,
@@ -53,6 +56,7 @@ __all__ = [
     "PGMentionRepo",
     "PGPassageRepo",
     "PGSourceSpanRepo",
+    "PGTextAssessmentRepo",
     "PGWaiverRepo",
     "PGWorkBlockRepo",
     "PGWorkLinkRepo",

@@ -10,6 +10,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator
 
+from research_engine.domain.assessments import TranscriptionReport
 from research_engine.domain.common import FusionMode
 from research_engine_sdk import PassageDraft as PassageDraft
 
@@ -64,6 +65,9 @@ class PassageWindow(BaseModel):
     breadcrumb: list[str] = Field(default_factory=list)
     #: Measured on the returned text, not on the estimate that sized it.
     approx_tokens: int
+    #: The transcription assessment over the *window's* interval, which can
+    #: reach marks the matched chunk does not. None when not looked up.
+    transcription: TranscriptionReport | None = None
 
 
 class HitSource(BaseModel):
@@ -108,6 +112,10 @@ class PassageHit(BaseModel):
     #: ``None`` when the document has no canonical text to widen into, or the
     #: passage has no offsets to widen from.
     window: PassageWindow | None = None
+    #: The transcription assessment over the chunk's interval: whether its
+    #: text was assessed, and every mark it touches. None when the passage
+    #: has no offsets or the service has no assessment store.
+    transcription: TranscriptionReport | None = None
 
 
 class ScoreBreakdown(BaseModel):

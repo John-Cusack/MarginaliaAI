@@ -418,7 +418,44 @@ async def test_migrations_revert_cleanly(db_url: str) -> None:
                         ).scalar_one()
                     return columns, index_count, fk_count
 
+                async def wp7_schema() -> tuple[list[str], int]:
+                    """The assessment and supersession tables, 021 and 022."""
+                    async with engine.connect() as conn:
+                        tables = [
+                            row[0]
+                            for row in (
+                                await conn.execute(
+                                    sa.text(
+                                        "SELECT table_name "
+                                        "FROM information_schema.tables "
+                                        "WHERE table_schema = 'core' AND table_name "
+                                        "IN ('text_assessments', 'uncertain_spans', "
+                                        "'document_replacements') "
+                                        "ORDER BY table_name"
+                                    )
+                                )
+                            ).all()
+                        ]
+                        superseded = (
+                            await conn.execute(
+                                sa.text(
+                                    "SELECT count(*) FROM information_schema.columns "
+                                    "WHERE table_schema = 'core' "
+                                    "AND table_name = 'documents' "
+                                    "AND column_name = 'superseded_by'"
+                                )
+                            )
+                        ).scalar_one()
+                    return tables, superseded
+
                 async def assert_upgraded() -> None:
+                    wp7_tables, superseded = await wp7_schema()
+                    assert wp7_tables == [
+                        "document_replacements",
+                        "text_assessments",
+                        "uncertain_spans",
+                    ]
+                    assert superseded == 1
                     columns, index_count, fk_count = await anchor_schema()
                     assert "edition_id" in columns
                     assert "edition" not in columns
@@ -476,6 +513,7 @@ async def test_migrations_revert_cleanly(db_url: str) -> None:
                         assert row["permissions_granted"] == original["permissions"]
 
                 async def assert_downgraded() -> None:
+                    assert await wp7_schema() == ([], 0)
                     columns, index_count, fk_count = await anchor_schema()
                     assert "edition" in columns
                     assert "edition_id" not in columns
@@ -582,6 +620,13 @@ async def test_migrations_revert_cleanly(db_url: str) -> None:
                 ("authored", "works"),
                 ("bibliography", "editions"),
                 ("evidence", "source_spans"),
+            ]
+            # The core tables 021 and 022 add, pinned the same way: they
+            # live in `core`, which the listing above does not cover.
+            assert (await wp7_schema())[0] == [
+                "document_replacements",
+                "text_assessments",
+                "uncertain_spans",
             ]
         finally:
             await engine.dispose()

@@ -16,6 +16,7 @@ if TYPE_CHECKING:
         SearchQuery,
         SearchResult,
         TimelineBucket,
+        TranscriptionAssessmentDraft,
     )
 
 
@@ -134,7 +135,32 @@ class IngestionClient(Protocol):
         language: str | None = None,
         full_text: str | None = None,
         node_drafts: list[NodeDraft] | None = None,
+        assessment: TranscriptionAssessmentDraft | None = None,
     ) -> dict[str, Any]: ...
+
+    async def replace_document(
+        self,
+        old_document_id: UUID,
+        *,
+        title: str,
+        document_type: str,
+        passage_drafts: list[PassageDraft],
+        full_text: str,
+        bundle_digest: str,
+        source: str = "",
+        metadata: dict[str, Any] | None = None,
+        language: str | None = None,
+        node_drafts: list[NodeDraft] | None = None,
+        assessment: TranscriptionAssessmentDraft | None = None,
+    ) -> dict[str, Any]:
+        """Swap a document for a new transcription of itself, atomically.
+
+        Cited spans move to the new text when they can be placed unambiguously;
+        otherwise the old document is kept, superseded. Idempotent by
+        ``(old_document_id, bundle_digest)``. Only a document of a type the
+        calling plugin registered can be replaced.
+        """
+        ...
 
     async def find_existing(
         self, *, source: str | None = None, source_pattern: str | None = None

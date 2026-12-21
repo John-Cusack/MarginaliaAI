@@ -77,6 +77,7 @@ from research_engine_sdk.types import (
     FusionMode,
     FuzzyDate,
     IngestAction,
+    MarkKind,
     Mention,
     NodeDraft,
     NodeKind,
@@ -91,6 +92,8 @@ from research_engine_sdk.types import (
     SourceQuery,
     SourceRef,
     TimelineBucket,
+    TranscriptionAssessmentDraft,
+    UncertainSpanDraft,
     availability_rank,
 )
 
@@ -134,6 +137,7 @@ __all__ = [
     "IngestionModule",
     "IngestionModuleContribution",
     "LLMClient",
+    "MarkKind",
     "Mention",
     "NetworkPermission",
     "NodeDraft",
@@ -162,6 +166,8 @@ __all__ = [
     "SourceSearchProvider",
     "TimelineBucket",
     "ToolContribution",
+    "TranscriptionAssessmentDraft",
+    "UncertainSpanDraft",
     "UnknownType",
     "ValidationError",
     "VocabularyContribution",

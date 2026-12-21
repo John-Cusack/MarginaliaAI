@@ -79,6 +79,11 @@ async def handler(
             "source": doc.source,
             "ingested_at": doc.ingested_at.isoformat() if doc.ingested_at else None,
             "metadata": doc.metadata,
+            # Explicit access to a superseded document still works; it says so.
+            "superseded_by": (
+                str(superseded) if (superseded := getattr(doc, "superseded_by", None)) else None
+            ),
+            "warnings": ["SOURCE_SUPERSEDED"] if superseded else [],
         }
 
         passages = None
