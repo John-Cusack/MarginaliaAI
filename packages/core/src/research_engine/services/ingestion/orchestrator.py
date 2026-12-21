@@ -21,9 +21,9 @@ from research_engine.domain.errors import (
 from research_engine.domain.nodes import (
     DocumentNodeDraft,
     attach_nodes,
-    build_node_tree,
 )
 from research_engine.services.ingestion.pipeline import build_document_draft, run_chunking
+from research_engine.services.ingestion.structure import node_tree_for
 from research_engine.services.search.langconfig import pg_config
 
 if TYPE_CHECKING:
@@ -387,10 +387,8 @@ class IngestionOrchestrator:
                 stored_nodes = await self._document_nodes.insert_many(
                     tx,
                     doc.id,
-                    build_node_tree(
-                        metadata.get("sections") or [],
-                        text_length=len(full_text),
-                        title=title,
+                    node_tree_for(
+                        full_text, title=title, sections=metadata.get("sections")
                     ),
                 )
                 passage_drafts = attach_nodes(passage_drafts, stored_nodes)

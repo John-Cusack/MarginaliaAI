@@ -1,5 +1,30 @@
 # Changelog
 
+## Unreleased
+
+### Letters keep their dates from the moment they are ingested
+
+- Ingest dates each section that opens with a date: a letter, a diary entry, a
+  dated report. Both ingest paths built the structure tree without the dating
+  step that `reindex structure` runs, so a volume of correspondence arrived
+  with every letter a node and none of them dated, and the history tools saw
+  no letters until a reindex. On the 16 volumes of Napoleon's *Correspondance
+  générale* that was 40,532 dates. A parser's own sections still come first;
+  they are now dated as well.
+- Date-range search filters run. The bounds reached Postgres as text, which a
+  `timestamptz` column cannot be compared with, so every date-filtered search
+  failed with `operator does not exist`.
+- A date-range filter matches a passage by its section's own date when the
+  section states one, and by its document's otherwise. A bound volume of
+  letters has one date or none, so filtering on it could only return a whole
+  volume or nothing.
+- A bound can be a year, month, day or ISO timestamp (`1806`, `1806-10`,
+  `1806-10-14`). As an end it runs to the end of that period, so a range
+  ending `1806-10-20` includes letters of the 20th.
+- `search --filters` refuses an unknown key or a date it cannot read, by name.
+  An unknown key was dropped without a word, so `{"date_range": ...}`, the MCP
+  tool's spelling, searched the whole corpus.
+
 ## 0.6.3 — 2026-12-17
 
 ### The README's install works as written, wherever it is followed

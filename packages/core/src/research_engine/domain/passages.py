@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+import calendar
+import re
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from research_engine.domain.common import FusionMode
 from research_engine_sdk import PassageDraft as PassageDraft
@@ -131,8 +133,61 @@ class SearchQuery(BaseModel):
     rerank_n: int = 30
 
 
+_PERIOD = re.compile(r"(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?")
+
+
+def date_bound(value: str | date | datetime, *, end: bool = False) -> datetime:
+    """The instant a date-range bound stands for.
+
+    A bound names a year, a month, a day or an instant: ``1806``, ``1806-10``,
+    ``1806-10-14`` or an ISO timestamp. As a start it is the first instant of
+    that period and as an end the last, so a range ending ``1806-10-20``
+    includes a letter written on the 20th — whose own date runs to the end of
+    that day. A timestamp without a zone is read as UTC.
+
+    The database compares these against ``timestamptz`` columns, and a bound
+    handed over as text was never cast: every date-filtered search failed with
+    ``operator does not exist: timestamp with time zone >= character varying``.
+
+    Raises:
+        ValueError: the value is none of those, or names a day that does not
+            exist.
+    """
+    if isinstance(value, datetime):
+        return value if value.tzinfo else value.replace(tzinfo=UTC)
+    if isinstance(value, date):
+        value = value.isoformat()
+    text = str(value).strip()
+    try:
+        if match := _PERIOD.fullmatch(text):
+            year, month, day = (int(g) if g else None for g in match.groups())
+            first = datetime(year, month or 1, day or 1, tzinfo=UTC)
+            if not end:
+                return first
+            if day is not None:
+                following = first + timedelta(days=1)
+            elif month is not None:
+                following = first + timedelta(days=calendar.monthrange(year, month)[1])
+            else:
+                following = first.replace(year=year + 1)
+            return following - timedelta(microseconds=1)
+        moment = datetime.fromisoformat(text)
+    except (ValueError, OverflowError) as exc:
+        raise ValueError(
+            f"{value!r} is not a date: use a year, month, day or ISO timestamp, "
+            f"such as 1806, 1806-10 or 1806-10-14"
+        ) from exc
+    return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
+
+
 class SearchFilters(BaseModel):
-    """Filters for narrowing search results."""
+    """Filters for narrowing search results.
+
+    ``date_range_start`` / ``date_range_end`` take a year, month, day or ISO
+    timestamp (see `date_bound`). A passage's date is that of its section when
+    the section states one — a letter in a bound volume of correspondence — and
+    its document's otherwise.
+    """
 
     document_types: list[str] | None = None
     date_range_start: str | None = None
@@ -144,6 +199,19 @@ class SearchFilters(BaseModel):
     language: str | None = None
     extensions: dict[str, Any] | None = None
     extension_logic: Literal["and", "or"] = "and"
+
+    @field_validator("date_range_start", "date_range_end", mode="before")
+    @classmethod
+    def _bound_is_a_date(cls, value: Any) -> Any:
+        """Refuse a bound here, by name, rather than as a database error mid-search."""
+        if value is None:
+            return None
+        if isinstance(value, date):
+            return value.isoformat()
+        if not isinstance(value, str):
+            raise ValueError(f"{value!r} is not a date")
+        date_bound(value)
+        return value.strip()
 
 
 class SearchResult(BaseModel):

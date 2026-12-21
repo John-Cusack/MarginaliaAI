@@ -4,12 +4,52 @@ from __future__ import annotations
 
 import asyncio
 import json
+from typing import TYPE_CHECKING
 
 import typer
 from rich.console import Console
 from rich.table import Table
 
+if TYPE_CHECKING:
+    from research_engine.domain.passages import SearchFilters
+
 console = Console()
+
+
+def parse_filters(filters_json: str | None) -> SearchFilters | None:
+    """Read ``--filters``, refusing what search would otherwise drop or choke on.
+
+    An unknown key used to vanish without a word: ``{"date_range": ...}`` — the
+    MCP tool's spelling — searched the whole corpus and reported no filter
+    applied. A date the database could not compare failed as a SQL error after
+    the container was built. Both are now a usage error naming the problem.
+    """
+    from pydantic import ValidationError
+
+    from research_engine.domain.passages import SearchFilters
+
+    if not filters_json:
+        return None
+    try:
+        raw = json.loads(filters_json)
+    except json.JSONDecodeError as exc:
+        raise typer.BadParameter(f"not valid JSON: {exc}", param_hint="--filters") from exc
+    if not isinstance(raw, dict):
+        raise typer.BadParameter("must be a JSON object", param_hint="--filters")
+    if unknown := sorted(set(raw) - set(SearchFilters.model_fields)):
+        raise typer.BadParameter(
+            f"unknown filter {', '.join(unknown)}; "
+            f"known filters are {', '.join(SearchFilters.model_fields)}",
+            param_hint="--filters",
+        )
+    try:
+        return SearchFilters(**raw)
+    except ValidationError as exc:
+        problems = "; ".join(
+            f"{'.'.join(str(part) for part in error['loc'])}: {error['msg']}"
+            for error in exc.errors()
+        )
+        raise typer.BadParameter(problems, param_hint="--filters") from exc
 
 
 # Registered on the root app as a plain command, not a Typer sub-app. As a
@@ -26,29 +66,30 @@ def search_command(
         False, "--window", help="Show the expanded window instead of the matched chunk."
     ),
 ):
-    """Search the corpus with hybrid retrieval."""
-    asyncio.run(_search(query, k, filters, json_output, no_rerank, show_window))
+    """Search the corpus with hybrid retrieval.
+
+    Date filters take a year, month or day, and match each letter or entry by
+    its own date: -f '{"date_range_start": "1806-10", "date_range_end": "1806-10-20"}'
+    """
+    parsed = parse_filters(filters)
+    asyncio.run(_search(query, k, parsed, json_output, no_rerank, show_window))
 
 
 async def _search(
     query_text: str,
     k: int,
-    filters_json: str | None,
+    filters: SearchFilters | None,
     json_output: bool,
     no_rerank: bool,
     show_window: bool = False,
 ):
     from research_engine.composition import build_container
     from research_engine.config import load_settings
-    from research_engine.domain.passages import SearchFilters, SearchQuery
+    from research_engine.domain.passages import SearchQuery
 
     settings = load_settings()
     container = await build_container(settings)
     try:
-        filters = None
-        if filters_json:
-            filters = SearchFilters(**json.loads(filters_json))
-
         query = SearchQuery(text=query_text, k=k, filters=filters, rerank=not no_rerank)
         result = await container.search.find_passages(query)
 

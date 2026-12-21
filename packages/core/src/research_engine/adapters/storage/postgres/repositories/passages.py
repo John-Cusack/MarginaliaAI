@@ -12,6 +12,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from uuid_utils import uuid7
 
 from research_engine.adapters.storage.postgres.schema import (
+    document_nodes,
     documents,
     entities,
     entity_aliases,
@@ -20,7 +21,7 @@ from research_engine.adapters.storage.postgres.schema import (
     passages,
 )
 from research_engine.domain.errors import UnknownFilterExtension, UnsupportedFilterError
-from research_engine.domain.passages import Passage, PassageDraft
+from research_engine.domain.passages import Passage, PassageDraft, date_bound
 from research_engine.services.search.langconfig import is_known_config
 
 if TYPE_CHECKING:
@@ -80,6 +81,11 @@ def validate_filters(
                 raise UnknownFilterExtension(ext_id, sorted(available))
 
 
+def _section_date(key: str) -> sa.ColumnElement[Any]:
+    """A date the structure pass wrote onto a section node, as a timestamp."""
+    return sa.cast(document_nodes.c.metadata[key].as_string(), sa.DateTime(timezone=True))
+
+
 def build_candidate_stmt(
     filters: dict[str, Any],
     filter_extensions: dict[str, FilterExtension] | None = None,
@@ -105,11 +111,24 @@ def build_candidate_stmt(
     if doc_types := filters.get("document_types"):
         stmt = stmt.where(documents.c.document_type.in_(doc_types))
 
-    if date_start := filters.get("date_range_start"):
-        stmt = stmt.where(documents.c.created_date_start >= date_start)
-
-    if date_end := filters.get("date_range_end"):
-        stmt = stmt.where(documents.c.created_date_end <= date_end)
+    date_start = filters.get("date_range_start")
+    date_end = filters.get("date_range_end")
+    if date_start or date_end:
+        # A passage is dated by its section when the section states a date,
+        # and by its document otherwise. A volume of letters has one date or
+        # none, while its letters have thousands; filtering on the volume's
+        # date alone could only ever return all of a volume or none of it.
+        stmt = stmt.outerjoin(document_nodes, document_nodes.c.id == passages.c.node_id)
+    if date_start:
+        stmt = stmt.where(
+            sa.func.coalesce(_section_date("date_start"), documents.c.created_date_start)
+            >= date_bound(date_start)
+        )
+    if date_end:
+        stmt = stmt.where(
+            sa.func.coalesce(_section_date("date_end"), documents.c.created_date_end)
+            <= date_bound(date_end, end=True)
+        )
 
     if language := filters.get("language"):
         stmt = stmt.where(documents.c.language == language)
