@@ -182,3 +182,72 @@ def test_extension_or_logic_unions() -> None:
         {"has_extraction": _FakeExtension()},
     )
     assert "IN (SELECT" in compiled(stmt)
+
+
+# --- Date ranges -----------------------------------------------------------
+
+
+class TestDateRanges:
+    """A date range is compared as timestamps, and per section where it can be.
+
+    Two faults, both silent in compiled-SQL tests. The bounds went to Postgres
+    as text, which `timestamptz >= varchar` rejects, so every date-filtered
+    search failed. And they were compared with the document's date only, so a
+    bound volume of letters — one document, thousands of dates — could only
+    ever match whole or not at all.
+    """
+
+    def test_bounds_are_bound_as_timestamps_not_text(self) -> None:
+        from datetime import datetime
+
+        stmt = build_candidate_stmt({"date_range_start": "1806-10-01", "date_range_end": "1806-10-20"})
+        params = stmt.compile(dialect=postgresql.dialect()).params
+        bounds = [value for key, value in params.items() if key.startswith("coalesce")]
+        assert len(bounds) == 2
+        assert all(isinstance(bound, datetime) for bound in bounds)
+
+    def test_a_section_s_own_date_is_read_before_its_document_s(self) -> None:
+        sql = compiled(build_candidate_stmt({"date_range_start": "1806"}))
+        assert "LEFT OUTER JOIN core.document_nodes ON core.document_nodes.id = core.passages.node_id" in sql
+        assert "coalesce(CAST(CAST((core.document_nodes.metadata ->> " in sql
+        assert "AS TIMESTAMP WITH TIME ZONE), core.documents.created_date_start)" in sql
+        assert "core.documents.created_date_start) >= " in sql
+
+    def test_the_end_bound_runs_to_the_end_of_its_day(self) -> None:
+        sql = compiled_with_values(build_candidate_stmt({"date_range_end": "1806-10-20"}))
+        assert "core.documents.created_date_end) <= '1806-10-20 23:59:59.999999+00:00'" in sql
+
+    def test_no_date_filter_joins_no_sections(self) -> None:
+        assert "document_nodes" not in compiled(build_candidate_stmt({"language": "fr"}))
+
+
+class TestDateBound:
+    @pytest.mark.parametrize(
+        ("value", "end", "expected"),
+        [
+            ("1806", False, "1806-01-01T00:00:00+00:00"),
+            ("1806", True, "1806-12-31T23:59:59.999999+00:00"),
+            ("1806-10", True, "1806-10-31T23:59:59.999999+00:00"),
+            ("1804-02", True, "1804-02-29T23:59:59.999999+00:00"),
+            ("1806-10-14", False, "1806-10-14T00:00:00+00:00"),
+            ("1806-10-14", True, "1806-10-14T23:59:59.999999+00:00"),
+            ("1806-10-14T09:30", True, "1806-10-14T09:30:00+00:00"),
+            ("1806-10-14T09:30+01:00", False, "1806-10-14T09:30:00+01:00"),
+        ],
+    )
+    def test_a_bound_is_the_first_or_last_instant_of_its_period(self, value, end, expected) -> None:
+        from research_engine.domain.passages import date_bound
+
+        assert date_bound(value, end=end).isoformat() == expected
+
+    @pytest.mark.parametrize("value", ["Oct 1806", "1806-13", "1806-02-30", "14/10/1806", ""])
+    def test_a_bound_that_is_not_a_date_is_refused_by_name(self, value) -> None:
+        from pydantic import ValidationError
+
+        with pytest.raises(ValidationError, match="is not a date"):
+            SearchFilters(date_range_start=value)
+
+    def test_a_date_object_is_accepted(self) -> None:
+        from datetime import date
+
+        assert SearchFilters(date_range_end=date(1806, 10, 14)).date_range_end == "1806-10-14"

@@ -5,8 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from research_engine.domain.nodes import DocumentNodeDraft, build_node_tree
+from research_engine.domain.nodes import DocumentNodeDraft
 from research_engine.services.ingestion.pipeline import run_chunking
+from research_engine.services.ingestion.structure import node_tree_for
 from research_engine_sdk import NodeDraft, PassageDraft
 
 if TYPE_CHECKING:
@@ -57,7 +58,7 @@ class IngestionServiceAdapter:
             parser_id="plugin_document",
         )
         node_drafts = (
-            build_node_tree(sections, text_length=len(text), title=title)
+            node_tree_for(text, title=title, sections=sections)
             if sections
             else None
         )

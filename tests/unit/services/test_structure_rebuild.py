@@ -156,3 +156,108 @@ class TestOneEntryPointForBothCommands:
         dated = [n for n in written if n.metadata.get("date_start")]
         assert len(dated) == 2, "the two letters must keep their datelines"
         assert written[0].title == "Papers", "the root must keep the document title"
+
+
+class TestIngestDatesItsSections:
+    """Ingest must build the tree `reindex structure` would, dates included.
+
+    It did not: both ingest paths built the tree from the parser's sections
+    without dating them, so a volume of correspondence arrived with every
+    letter a node and not one of them dated. On the Correspondance générale
+    that was 40,616 letters in sixteen volumes, and nothing failed — the node
+    count is the same either way — until a reindex put the 40,532 datelines
+    back.
+    """
+
+    def test_a_parser_s_own_sections_are_dated_not_replaced(self):
+        # A parser that reports one section for the whole first letter, with
+        # its own heading text: the tree must follow the parser, not re-derive
+        # sections from the text, and still read the dateline.
+        start = VOLUME.index("## To Mary Ellen")
+        end = VOLUME.index("## To Henry")
+        sections = [{"char_start": start, "char_end": end, "heading": "Letter 1", "level": 2}]
+
+        nodes = node_tree_for(VOLUME, title="Papers", sections=sections)
+
+        assert [n.title for n in nodes] == ["Papers", "Letter 1"]
+        assert nodes[1].metadata["date_start"].startswith("1862-09-20")
+        assert "date_start" not in sections[0], "the caller's metadata is not written to"
+
+    def test_without_parser_sections_the_text_decides(self):
+        assert node_tree_for(VOLUME, sections=None) == node_tree_for(VOLUME)
+        assert node_tree_for(VOLUME, sections=[]) == node_tree_for(VOLUME)
+
+    async def test_file_ingest_writes_dated_nodes(self, monkeypatch):
+        """Drive the file-ingest write itself, with what the markdown parser reports."""
+        from contextlib import asynccontextmanager
+        from types import SimpleNamespace
+
+        from research_engine.domain.documents import DocumentDraft
+        from research_engine.domain.passages import PassageDraft
+        from research_engine.services.ingestion import orchestrator as module
+        from research_engine.services.text.sections import sections_from_markdown
+
+        @asynccontextmanager
+        async def fake_transaction(_engine):
+            yield SimpleNamespace(conn=object())
+
+        monkeypatch.setattr(module, "transaction", fake_transaction)
+        written: list = []
+
+        async def insert_nodes(_tx, _doc_id, drafts):
+            written.extend(drafts)
+            return [SimpleNamespace(id=uuid4(), **d.model_dump(include={"char_start", "char_end", "depth"})) for d in drafts]
+
+        docs = AsyncMock()
+        docs.insert = AsyncMock(return_value=SimpleNamespace(id=uuid4()))
+        passages = AsyncMock()
+        passages.insert_many = AsyncMock(return_value=[])
+        orchestrator = module.IngestionOrchestrator(
+            docs=docs,
+            passages=passages,
+            embedding=AsyncMock(),
+            ingestion_runs=object(),
+            dispatcher=object(),
+            engine=object(),
+            document_nodes=SimpleNamespace(insert_many=insert_nodes),
+        )
+        monkeypatch.setattr(orchestrator, "_embed_stored_passages", AsyncMock(return_value=0))
+
+        await orchestrator._store_file_document(  # noqa: SLF001 - the write is the contract
+            draft=DocumentDraft(
+                title="Papers", source="papers.md", content_hash=b"x", parser="markdown", parser_version="1"
+            ),
+            metadata={"sections": sections_from_markdown(VOLUME)},
+            full_text=VOLUME,
+            module=SimpleNamespace(id="markdown", version="1"),
+            passage_drafts=[
+                PassageDraft(position=0, char_start=0, char_end=len(VOLUME), text=VOLUME, chunker="t", chunker_version="1")
+            ],
+            title="Papers",
+            language="en",
+        )
+
+        dated = {n.title: n.metadata["date_start"][:10] for n in written if n.metadata.get("date_start")}
+        assert dated == {"To Mary Ellen McClellan": "1862-09-20", "To Henry W. Halleck": "1862-03-24"}
+
+    async def test_plugin_ingest_dates_the_sections_it_is_given(self):
+        from research_engine.adapters.ingestion_client import IngestionServiceAdapter
+        from research_engine.plugins.registry import PluginRegistry
+
+        registry = PluginRegistry()
+        registry.register_document_type("letter", {"default_chunker": "whole_or_paragraph"}, "history")
+        orchestrator = AsyncMock()
+        orchestrator.ingest_drafts.return_value = {"document_id": "d", "passage_count": 1, "node_count": 2}
+        start = VOLUME.index("## To Henry")
+        end = VOLUME.index("## Editorial")
+
+        await IngestionServiceAdapter(orchestrator, registry).ingest_document(
+            title="Papers",
+            document_type="letter",
+            text=VOLUME,
+            sections=[{"char_start": start, "char_end": end, "heading": "To Halleck", "level": 2}],
+        )
+
+        nodes = orchestrator.ingest_drafts.await_args.kwargs["node_drafts"]
+        assert nodes[1].title == "To Halleck"
+        assert nodes[1].metadata["date_start"].startswith("1862-03-24")

@@ -153,27 +153,50 @@ class StructureService:
         report.passages_repointed += repointed
 
 
-def node_tree_for(text: str, *, title: str | None = None) -> list[DocumentNodeDraft]:
+def node_tree_for(
+    text: str,
+    *,
+    title: str | None = None,
+    sections: list[dict[str, Any]] | None = None,
+) -> list[DocumentNodeDraft]:
     """The one way a document's structure tree is built, for every caller.
 
-    Two commands write `document_nodes`: this service and `reindex chunks`.
-    They built the tree separately, and the second one used the undated
-    sections — so re-chunking a volume of correspondence deleted its nodes and
-    put them back without a single date, undoing the whole point of dating
-    them. Both call this now, so a third caller cannot reintroduce the split.
+    Four places write `document_nodes`: this service, `reindex chunks`, file
+    ingest and plugin ingest. They built the tree separately, and all but this
+    one used undated sections — so re-chunking a volume of correspondence
+    deleted its nodes and put them back without a single date, and ingesting
+    one never dated them at all: 40,616 letters went in with no date on any of
+    them. All four call this now, so another caller cannot reintroduce the
+    split.
+
+    *sections* are the parser's own, when it reported any; see
+    `dated_sections`.
     """
-    return build_node_tree(dated_sections(text), text_length=len(text), title=title)
+    return build_node_tree(
+        dated_sections(text, sections), text_length=len(text), title=title
+    )
 
 
-def dated_sections(text: str) -> list[dict[str, Any]]:
+def dated_sections(
+    text: str, sections: list[dict[str, Any]] | None = None
+) -> list[dict[str, Any]]:
     """Sections, each carrying its own date where it states one.
 
-    Markdown headings first, chapter lines only when there are none. The order
-    matters and the fallback is not a second opinion: a document with `#`
+    A parser's own sections come first when it reported any: an EPUB's
+    chapters or a TEI file's divisions are the document's structure, and
+    deriving it again from the text would replace them with a guess. Without
+    them, markdown headings first, chapter lines only when there are none. The
+    order matters and the fallback is not a second opinion: a document with `#`
     headings has an author's own structure, while chapter detection is inference
     over prose and should never override it.
+
+    The parser's sections are copied, not dated in place: they are part of the
+    metadata the caller still holds.
     """
-    sections = sections_from_markdown(text) or sections_from_chapters(text)
+    if sections:
+        sections = [dict(section) for section in sections]
+    else:
+        sections = sections_from_markdown(text) or sections_from_chapters(text)
     if not sections:
         return sections
     century = dominant_century(text)
