@@ -3,26 +3,36 @@
 The library text of a scanned book is the scan's own OCR, run together: no
 page breaks survive in it. The scan's page index (for the Internet Archive,
 ``_hocr_searchtext.txt.gz`` with ``_hocr_pageindex.json.gz``) has the same
-OCR cut into pages. Each page is located in the document by its opening words,
-walking forward, so a page lands after the one before it; its end is where the
-next located page starts.
+OCR cut into pages, and another scan of the edition has another OCR of the
+same words. Two such texts are aligned as wholes, the way patience diff
+aligns two files: runs of `GRAM` words that occur exactly once in each text
+are paired, the longest chain of pairs in the same order in both is kept, and
+a position between two anchors is carried across by aligning only the words
+between them. A running head repeated on every page never anchors anything,
+so a damaged head cannot pull a page onto its neighbour.
 
-A page whose opening words cannot be found where they should be is reported
-unlocated, never guessed: a re-read written over the wrong characters would
-replace good text with a neighbouring page.
+A page with text but too few anchors of its own is reported unlocated, never
+guessed: a re-read written over the wrong characters would replace good text
+with a neighbouring page.
 """
 
 from __future__ import annotations
 
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 
 from research_engine.services.ocr.normalize import Normalized, comparison_form, tokenize
 
-#: Tokens matched to place a page's opening; shorter n-grams are tried after.
-ANCHOR_SIZES = (8, 6, 4)
-#: How far past the previous page's start (in document tokens, as a multiple
-#: of that page's own length) a page's opening may be looked for.
-SEARCH_SLACK = 4
+#: Words in an anchor: a run that occurs once in each text.
+GRAM = 5
+#: Anchors a page must hold to count as found (fewer if it is too short).
+MIN_ANCHORS = 3
+#: Words either side of a gap between anchors beyond which it is not aligned.
+MAX_GAP = 4000
+#: A page found in another text must hold this share (or more, up to the
+#: inverse) of the base page's words; anything else is another page or a gap.
+LENGTH_RATIO = (0.6, 1.6)
 
 
 @dataclass(frozen=True)
@@ -35,157 +45,147 @@ class PageSpan:
     empty: bool = False
 
 
-def _find(haystack: list[str], needle: list[str], lo: int, hi: int) -> int | None:
-    n = len(needle)
-    first = needle[0]
-    for i in range(lo, max(lo, min(hi, len(haystack) - n + 1))):
-        if haystack[i] == first and haystack[i : i + n] == needle:
-            return i
-    return None
+def _unique_grams(words: list[str], n: int) -> dict[tuple[str, ...], int]:
+    """Each run of *n* words that occurs exactly once, and where."""
+    seen: dict[tuple[str, ...], int] = {}
+    repeated: set[tuple[str, ...]] = set()
+    for i in range(len(words) - n + 1):
+        gram = tuple(words[i : i + n])
+        if gram in seen:
+            repeated.add(gram)
+        else:
+            seen[gram] = i
+    for gram in repeated:
+        del seen[gram]
+    return seen
+
+
+def _longest_chain(pairs: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """The longest run of *pairs* (sorted by first item) increasing in the second."""
+    tails: list[int] = []
+    tail_at: list[int] = []
+    previous = [-1] * len(pairs)
+    for k, (_, j) in enumerate(pairs):
+        pos = bisect_left(tails, j)
+        if pos == len(tails):
+            tails.append(j)
+            tail_at.append(k)
+        else:
+            tails[pos] = j
+            tail_at[pos] = k
+        previous[k] = tail_at[pos - 1] if pos else -1
+    chain = []
+    k = tail_at[-1] if tail_at else -1
+    while k >= 0:
+        chain.append(pairs[k])
+        k = previous[k]
+    return chain[::-1]
+
+
+class TokenMap:
+    """Carries word positions of text *a* to text *b* through unique anchors."""
+
+    def __init__(self, a: list[str], b: list[str], n: int = GRAM) -> None:
+        self.a, self.b, self.n = a, b, n
+        in_b = _unique_grams(b, n)
+        pairs = sorted((i, in_b[g]) for g, i in _unique_grams(a, n).items() if g in in_b)
+        chain = _longest_chain(pairs)
+        self.ai = [i for i, _ in chain]
+        self.bj = [j for _, j in chain]
+
+    def anchors(self, lo: int, hi: int) -> int:
+        """How many anchors start at a position in ``[lo, hi)`` of *a*."""
+        return bisect_left(self.ai, hi) - bisect_left(self.ai, lo)
+
+    def map(self, p: int) -> int | None:
+        """Where position *p* of *a* falls in *b*; None across a gap too long to align."""
+        if p >= len(self.a):
+            return len(self.b)
+        k = bisect_right(self.ai, p) - 1
+        if k >= 0 and p < self.ai[k] + self.n:
+            return self.bj[k] + p - self.ai[k]
+        a_lo, b_lo = (self.ai[k] + self.n, self.bj[k] + self.n) if k >= 0 else (0, 0)
+        if k + 1 < len(self.ai):
+            a_hi, b_hi = self.ai[k + 1], self.bj[k + 1]
+        else:
+            a_hi, b_hi = len(self.a), len(self.b)
+        b_lo = min(b_lo, b_hi)
+        if a_hi - a_lo > MAX_GAP or b_hi - b_lo > MAX_GAP:
+            return None
+        off = p - a_lo
+        matcher = SequenceMatcher(None, self.a[a_lo:a_hi], self.b[b_lo:b_hi], autojunk=False)
+        for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+            if i1 <= off < i2:
+                if tag == "equal":
+                    return b_lo + j1 + off - i1
+                # Replaced words: align from the right, where the next anchor is.
+                return b_lo + max(j1, j2 - (i2 - off))
+        return b_hi
+
+
+def _words(form: Normalized) -> list[str]:
+    return [t.text for t in tokenize(form)]
 
 
 def locate_pages(document: str, pages: list[str]) -> list[PageSpan]:
     """Raw character ranges of *pages* in *document*, in page order."""
-    doc_form: Normalized = comparison_form(document)
+    doc_form = comparison_form(document)
     doc_tokens = tokenize(doc_form)
-    doc_words = [t.text for t in doc_tokens]
+    page_words = [_words(comparison_form(text)) for text in pages]
+    bounds = [0]
+    for words in page_words:
+        bounds.append(bounds[-1] + len(words))
+    tmap = TokenMap([w for words in page_words for w in words], [t.text for t in doc_tokens])
 
-    starts: list[int | None] = []
-    empty: list[bool] = []
-    cursor = 0
-    for text in pages:
-        words = [t.text for t in tokenize(comparison_form(text))]
-        empty.append(not words)
-        found = None
-        if words:
-            hi = cursor + SEARCH_SLACK * max(len(words), 200)
-            for size in ANCHOR_SIZES:
-                if len(words) < size:
-                    continue
-                # The opening line may be a damaged running head; try a few
-                # offsets into the page before giving up.
-                for skip in (0, size, 2 * size, 4 * size):
-                    if skip + size > len(words):
-                        break
-                    hit = _find(doc_words, words[skip : skip + size], cursor, hi)
-                    if hit is not None:
-                        # Back up over the skipped words when they are there.
-                        back = hit - skip
-                        if skip and back >= cursor and doc_words[back:hit] == words[:skip]:
-                            hit = back
-                        elif skip:
-                            hit = _backtrack(doc_words, words[:skip], hit, cursor)
-                        found = hit
-                        break
-                if found is not None:
-                    break
-        starts.append(found)
-        if found is not None:
-            cursor = found + max(1, len(words) // 2)
+    def raw_at(t: int) -> int:
+        return len(document) if t >= len(doc_tokens) else doc_form.raw_start[doc_tokens[t].start]
+
+    found = []
+    for k, words in enumerate(page_words):
+        need = min(MIN_ANCHORS, max(1, len(words) - GRAM + 1))
+        found.append(bool(words) and tmap.anchors(bounds[k], bounds[k + 1]) >= need)
 
     spans: list[PageSpan] = []
-    for index, start in enumerate(starts):
+    for k, words in enumerate(page_words):
+        if not words:
+            spans.append(PageSpan(k, None, None, empty=True))
+            continue
+        start = tmap.map(bounds[k]) if found[k] else None
         if start is None:
-            spans.append(PageSpan(index, None, None, empty=empty[index]))
+            spans.append(PageSpan(k, None, None))
             continue
-        following = [(k, s) for k, s in enumerate(starts[index + 1 :], index + 1) if s is not None]
-        raw_start = doc_form.raw_start[doc_tokens[start].start]
-        if not following:
-            spans.append(PageSpan(index, raw_start, len(document)))
+        following = next((m for m in range(k + 1, len(pages)) if page_words[m]), None)
+        if following is None:
+            spans.append(PageSpan(k, raw_at(start), len(document)))
             continue
-        nxt_index, nxt = following[0]
         # A page that runs into an unlocated page with text has no known end.
-        if any(not empty[k] for k in range(index + 1, nxt_index)):
-            spans.append(PageSpan(index, raw_start, None))
-            continue
-        spans.append(PageSpan(index, raw_start, doc_form.raw_start[doc_tokens[nxt].start]))
+        end = tmap.map(bounds[following]) if found[following] else None
+        spans.append(PageSpan(k, raw_at(start), None if end is None else raw_at(end)))
     return spans
 
 
-def _backtrack(doc_words: list[str], opening: list[str], hit: int, floor: int) -> int:
-    """Walk back from *hit* over as much of a damaged opening as still matches.
+class PageFinder:
+    """Finds spans of a document in another OCR of the same edition."""
 
-    The page's first words were not found verbatim; keep the located anchor
-    but include any of the preceding document words that match the opening's
-    tail, so the page does not start mid-line.
-    """
-    i = hit
-    j = len(opening)
-    while i > floor and j > 0 and doc_words[i - 1] == opening[j - 1]:
-        i -= 1
-        j -= 1
-    return i
+    def __init__(self, document: str, other: str) -> None:
+        doc_form = comparison_form(document)
+        doc_tokens = tokenize(doc_form)
+        self._doc_starts = [doc_form.raw_start[t.start] for t in doc_tokens]
+        self._other = comparison_form(other)
+        self._other_tokens = tokenize(self._other)
+        self.tmap = TokenMap([t.text for t in doc_tokens], [t.text for t in self._other_tokens])
 
-
-#: Fraction of the other text either side of the expected position searched.
-FIND_WINDOW = 0.15
-#: A found page must hold this share (or more, up to the inverse) of the
-#: base page's tokens to count; anything else is another page or a gap.
-LENGTH_RATIO = (0.6, 1.6)
-
-
-def _occurrences(words: list[str], gram: list[str], lo: int, hi: int) -> list[int]:
-    n = len(gram)
-    return [
-        i
-        for i in range(max(0, lo), min(hi, len(words) - n + 1))
-        if words[i] == gram[0] and words[i : i + n] == gram
-    ]
-
-
-def find_page(text: str, page: str, *, position: float) -> tuple[int, int] | None:
-    """The raw span of *text* holding the same page as *page*, or None.
-
-    For another scan of the same edition: the same words, broken into lines
-    the same way, but read by another OCR run. The page's opening and closing
-    words are looked for near *position* (0.0–1.0, where the page falls in
-    its book); the nearest unambiguous pair that brackets about as many words
-    as the page has is the page.
-    """
-    form = comparison_form(text)
-    tokens = tokenize(form)
-    words = [t.text for t in tokens]
-    page_words = [t.text for t in tokenize(comparison_form(page))]
-    if not words or len(page_words) < 8:
-        return None
-    expected = int(position * len(words))
-    window = int(FIND_WINDOW * len(words)) + 4 * len(page_words)
-    lo, hi = expected - window, expected + window
-
-    def nearest(candidates: list[int], target: int) -> int | None:
-        return min(candidates, key=lambda i: abs(i - target)) if candidates else None
-
-    start = end = None
-    for size in ANCHOR_SIZES:
-        if len(page_words) < 2 * size:
-            continue
-        for skip in (0, size, 2 * size):
-            gram = page_words[skip : skip + size]
-            hit = nearest(_occurrences(words, gram, lo, hi), expected)
-            if hit is not None:
-                start = max(0, hit - skip)
-                break
-        if start is not None:
-            break
-    if start is None:
-        return None
-    for size in ANCHOR_SIZES:
-        if len(page_words) < 2 * size:
-            continue
-        for skip in (0, size, 2 * size):
-            gram = page_words[len(page_words) - skip - size : len(page_words) - skip]
-            target = start + len(page_words) - skip - size
-            hit = nearest(_occurrences(words, gram, start, start + 2 * len(page_words)), target)
-            if hit is not None:
-                end = min(len(words), hit + size + skip)
-                break
-        if end is not None:
-            break
-    if end is None:
-        return None
-    ratio = (end - start) / len(page_words)
-    if not LENGTH_RATIO[0] <= ratio <= LENGTH_RATIO[1]:
-        return None
-    raw_start = form.raw_start[tokens[start].start]
-    raw_end = form.raw_end[tokens[end - 1].end - 1]
-    return raw_start, raw_end
+    def find(self, start: int, end: int) -> tuple[int, int] | None:
+        """The raw span of the other text holding document characters ``[start, end)``."""
+        t0 = bisect_left(self._doc_starts, start)
+        t1 = bisect_left(self._doc_starts, end)
+        words = t1 - t0
+        if words < 2 * GRAM or self.tmap.anchors(t0, t1) < MIN_ANCHORS:
+            return None
+        o0, o1 = self.tmap.map(t0), self.tmap.map(t1)
+        if o0 is None or o1 is None or o1 <= o0:
+            return None
+        if not LENGTH_RATIO[0] <= (o1 - o0) / words <= LENGTH_RATIO[1]:
+            return None
+        first, last = self._other_tokens[o0], self._other_tokens[o1 - 1]
+        return self._other.raw_start[first.start], self._other.raw_end[last.end - 1]

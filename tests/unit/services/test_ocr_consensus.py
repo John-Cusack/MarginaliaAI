@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import pytest
-
 from research_engine.services.ocr.align import Reading, align
 from research_engine.services.ocr.consensus import (
     ChooserRule,
@@ -259,33 +257,47 @@ def test_locate_pages_reports_a_page_it_cannot_find():
     assert doc[spans[2].start : spans[2].end] == pages[2]
 
 
-@pytest.mark.parametrize(
-    "damaged",
-    ["l38 MEMOlRES\nail fiit iner le géant qui devait un jour sortir du celle enveloppe"],
-)
-def test_locate_pages_survives_a_damaged_running_head(damaged):
-    doc = (
-        "avant. "
-        + "38 MEMOIRES\nail fiit iner le géant qui devait un jour sortir du celle enveloppe"
-    )
+def test_locate_pages_survives_a_damaged_running_head():
+    damaged = "l38 MEMOlRES\nail fiit iner le géant qui devait un jour sortir du celle enveloppe"
+    doc = "avant. 38 MEMOIRES\nail fiit iner le géant qui devait un jour sortir du celle enveloppe"
     [span] = locate_pages(doc, [damaged])
     assert span.start is not None
-    assert doc[span.start :].startswith("MEMOIRES") or doc[span.start :].startswith("ail")
+    assert doc[span.start :].startswith("38 MEMOIRES")
 
 
-def test_find_page_in_another_scan():
-    from research_engine.services.ocr.pages import find_page
+def test_a_repeated_running_head_does_not_pull_a_page_onto_its_neighbour():
+    # Page 1's own head is damaged in the library text: the first matching
+    # head after page 0 is page 2's. Only words unique to each page anchor.
+    head = "CORRESPONDANCE DE NAPOLÉON Ier. — AN XII (1803).\n"
+    bodies = [
+        "Le Premier Consul ordonne que la division Saint-Hilaire parte demain.",
+        "Je vous renvoie, Citoyen Ministre, vos pièces sur la Suisse et le Valais.",
+        "Faites partir pour Boulogne les chaloupes canonnières qui sont au Havre.",
+    ]
+    pages = [head + body for body in bodies]
+    library = "\n".join(
+        [pages[0], "CORRESPONDANCE DE NAP0LEON Ier. — AN XII (1803).\n" + bodies[1], pages[2]]
+    )
+    spans = locate_pages(library, pages)
+    assert [s.start is not None for s in spans] == [True, True, True]
+    assert library[spans[1].start : spans[1].end].strip().endswith("le Valais.")
+    assert library[spans[2].start : spans[2].end].startswith("CORRESPONDANCE DE NAPOLÉON")
+
+
+def test_page_finder_in_another_scan():
+    from research_engine.services.ocr.pages import PageFinder
 
     pages = [
         f"{n} MÉMOIRES\nLigne un de la page {w} avec des mots variés numéro {n}.\nEt une autre ligne {w} qui suit ici."
         for n, w in enumerate(["alpha", "beta", "gamma", "delta", "epsilon"], start=10)
     ]
-    other = "\n".join(p.replace("variés", "varies") for p in pages)
-    span = find_page(other, pages[2], position=0.5)
+    document = "\n".join(pages)
+    other = "Titre de l'autre scan\n" + document.replace("variés", "varies")
+    finder = PageFinder(document, other)
+    start = document.index(pages[2])
+    span = finder.find(start, start + len(pages[2]))
     assert span is not None
     found = other[span[0] : span[1]]
     assert found.startswith("12 MÉMOIRES") and found.endswith("ici.")
-    assert (
-        find_page(other, "rien de commun avec ce texte ici, rien du tout, non", position=0.5)
-        is None
-    )
+    elsewhere = PageFinder(document, "rien de commun avec ce texte ici, rien du tout, non " * 3)
+    assert elsewhere.find(start, start + len(pages[2])) is None

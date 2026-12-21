@@ -87,6 +87,14 @@ def test_djvu_xml_pages_and_entity_refusal():
         djvu_xml_pages(b'<!DOCTYPE x [<!ENTITY a "b">]><x>&a;</x>')
 
 
+def test_tesseract_asks_for_tsv_without_a_config_file(tmp_path: Path):
+    from research_engine.adapters.ocr.tesseract import TesseractReader
+
+    command = TesseractReader(tessdata_dir=tmp_path).command(tmp_path / "p.jpg")
+    assert command[:3] == ["tesseract", "--tessdata-dir", str(tmp_path)]
+    assert "tsv" not in command and "tessedit_create_tsv=1" in command
+
+
 def test_leaves_join_text_pages_to_page_images():
     # Leaves 22 and 23 (a foldout) are hidden, so images after them shift by three.
     shown = [(leaf, str(leaf - 10)) for leaf in range(1, 30) if leaf not in (22, 23)]
@@ -171,14 +179,17 @@ async def test_other_scan_reader_finds_the_page(tmp_path: Path):
     ]
     (files / "book2_djvu.txt").write_text("\n".join(p.replace("choses", "chofes") for p in pages))
     reader = OtherScanReader(archive, "book2")
-    text = await reader.read(PageRequest("book1", 2, pages[2], position=0.5))
+    with pytest.raises(ReaderFailed, match="no base text"):
+        await reader.read(PageRequest("book1", 2, pages[2]))
+    document = "\n".join(pages)
+    start = document.index(pages[2])
+    page = PageRequest("book1", 2, pages[2], document=document, span=(start, start + len(pages[2])))
+    text = await reader.read(page)
     assert text.raw.startswith("2 TITRE") and "chofes" in text.raw
-    with pytest.raises(ReaderFailed):
-        await reader.read(
-            PageRequest(
-                "book1", 9, "rien de commun ici, pas un seul mot en commun du tout", position=0.5
-            )
-        )
+    with pytest.raises(ReaderFailed, match="page not found"):
+        other = document + "\nrien de commun ici, pas un seul mot en commun du tout, rien"
+        tail = other.index("rien de commun")
+        await reader.read(PageRequest("book1", 9, "", document=other, span=(tail, len(other))))
 
 
 def test_judge_answers_are_held_to_the_options():

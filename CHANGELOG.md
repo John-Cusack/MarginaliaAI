@@ -56,6 +56,40 @@ Requires migrations `021_text_assessments` and `022_document_supersession`
   of corpus-wide quote discovery; `verify_quote`, `get_document` and
   `get_passage_context` on one by id still work and warn `SOURCE_SUPERSEDED`.
 
+### `documents reread`: several OCR readers, one consensus, every dispute marked
+
+- `research-engine documents reread DOC_ID` re-reads chosen pages of a scanned
+  Internet Archive book with several independent readers and writes their
+  consensus as a `replace_document` payload. Pages are chosen by index
+  (`--page`), by offset in the text (`--at`, `--offsets-file`) or by a quote
+  (`--quote`). With `--replace` the payload replaces the document, so
+  citations move with the text; `--update-source-file` also rewrites the
+  source `.txt`, after copying the original to `ocr-reread/originals/`.
+- Readers: the library's own text, other Internet Archive scans of the same
+  edition (`--other-scan`), Tesseract 5 (`--tessdata-dir`, e.g.
+  `fra.traineddata` from tessdata_best) and Kraken with a historical-print
+  model such as CATMuS-Print (`--kraken`, `--kraken-model`, `--kraken-device
+  cuda:0`). The engines run as programs, not Python dependencies; a missing
+  one is named with how to install it, and the run goes on without it.
+- Readings are compared after NFC, ligature, quote and whitespace
+  normalisation and aligned word by word. Text is kept only where every
+  reader agrees. A dispute is settled by a majority of all readers but one
+  (at least three agreeing), by the book's own vocabulary (never for
+  numbers), or by a judge — a local vision model (`--vlm gemma3:4b`), Claude
+  (`--claude`) or a file of adjudications (`--adjudications`) — and every
+  rule may only choose among the readers' candidates. A settled dispute is
+  marked `tie_break`, an unsettled one `uncertain`; both keep every candidate
+  and the readers behind it.
+- The transcription assessment is written `complete=False`: only the re-read
+  pages were compared. Marks from earlier re-reads of other pages are
+  carried to their new offsets. `report.json` gives per-reader character
+  error rates against the consensus, every dispute and what was downloaded.
+- Page images and index files are fetched only with `--download`, one at a
+  time, and cached; each reader's reading of each image is cached by image
+  hash and reader signature, so re-running (to apply adjudications, say)
+  reads nothing twice. Text pages are joined to page images by scanned leaf,
+  as the Archive's images skip covers, colour cards and foldouts.
+
 ## 0.6.3 — 2026-12-17
 
 ### The README's install works as written, wherever it is followed

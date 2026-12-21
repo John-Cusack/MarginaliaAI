@@ -36,9 +36,12 @@ class PageRequest:
     #: The page as the library holds it now: located in the base reading.
     base_text: str
     image: Path | None = None
-    #: Where the page falls in the book, 0.0 to 1.0, for readers that must
-    #: find the page in a text of their own.
+    #: Where the page falls in the book, 0.0 to 1.0.
     position: float = 0.0
+    #: The whole base text and the page's raw span in it, for readers that
+    #: must find the page in a text of their own (another scan).
+    document: str = ""
+    span: tuple[int, int] | None = None
 
 
 @dataclass

@@ -153,6 +153,8 @@ class Rereader:
             base_text=base_raw,
             image=image,
             position=span.start / max(1, len(document_text)),
+            document=document_text,
+            span=(span.start, span.end),
         )
         base = Reading(BASE_READER, base_raw)
         others: list[Reading] = []

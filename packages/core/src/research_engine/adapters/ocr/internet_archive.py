@@ -337,9 +337,10 @@ class InternetArchive:
 class OtherScanReader:
     """Another scan of the same edition, read through its own OCR text.
 
-    The page is found in that scan's text by its opening and closing words,
-    near where it falls in the book; a page that cannot be found that way is a
-    failed reading for this reader, never a guess.
+    The scan's whole text is aligned with the document (see
+    `research_engine.services.ocr.pages`) and the page is the span that lines
+    up with it; a page that does not line up is a failed reading for this
+    reader, never a guess.
     """
 
     needs_image = False
@@ -351,13 +352,18 @@ class OtherScanReader:
         self.identifier = identifier
         self.name = name or f"ia-other:{identifier}"
         self._text: str | None = None
+        self._finder: tuple[str, Any] | None = None
 
     async def read(self, page: PageRequest) -> PageText:
-        from research_engine.services.ocr.pages import find_page
+        from research_engine.services.ocr.pages import PageFinder
 
+        if page.span is None or not page.document:
+            raise ReaderFailed("no base text to find the page by")
         if self._text is None:
             self._text = await self.archive.full_text(self.identifier)
-        span = find_page(self._text, page.base_text, position=page.position)
+        if self._finder is None or self._finder[0] is not page.document:
+            self._finder = (page.document, PageFinder(page.document, self._text))
+        span = self._finder[1].find(*page.span)
         if span is None:
             raise ReaderFailed(f"page not found in {self.identifier}")
         return PageText(raw=self._text[span[0] : span[1]], notes={"scan": self.identifier})

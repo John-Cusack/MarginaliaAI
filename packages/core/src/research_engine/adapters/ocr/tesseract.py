@@ -117,18 +117,28 @@ class TesseractReader:
         text, _ = await version.communicate()
         return text.decode(errors="replace").splitlines()[0].strip()
 
-    async def read(self, page: PageRequest) -> PageText:
-        if page.image is None:
-            raise ReaderFailed("no page image")
-        proc = await asyncio.create_subprocess_exec(
+    def command(self, image: Path) -> list[str]:
+        # TSV is asked for by variable, not by the ``tsv`` config file: that file
+        # lives in the system tessdata folder, which --tessdata-dir replaces.
+        return [
             *self._base_args(),
-            str(page.image),
+            str(image),
             "stdout",
             "-l",
             self.lang,
             "--psm",
             str(self.psm),
-            "tsv",
+            "-c",
+            "tessedit_create_tsv=1",
+            "-c",
+            "tessedit_create_txt=0",
+        ]
+
+    async def read(self, page: PageRequest) -> PageText:
+        if page.image is None:
+            raise ReaderFailed("no page image")
+        proc = await asyncio.create_subprocess_exec(
+            *self.command(page.image),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
