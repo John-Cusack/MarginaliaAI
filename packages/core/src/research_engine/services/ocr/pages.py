@@ -98,7 +98,16 @@ class TokenMap:
         return bisect_left(self.ai, hi) - bisect_left(self.ai, lo)
 
     def map(self, p: int) -> int | None:
-        """Where position *p* of *a* falls in *b*; None across a gap too long to align."""
+        """Where position *p* of *a* falls in *b*; None if no anchor is near enough.
+
+        Between two anchors the words are aligned directly. A gap longer than
+        `MAX_GAP` (an excerpt cut from a whole volume, a missing chapter) is
+        aligned only near the anchor *p* is closer to. Words that match
+        nothing are given to the side they most likely belong to: before the
+        first anchor, a position lands where matching text begins (so a page
+        does not take in a title or note that precedes the scan's text);
+        elsewhere it is counted back from the next anchor.
+        """
         if p >= len(self.a):
             return len(self.b)
         k = bisect_right(self.ai, p) - 1
@@ -110,17 +119,42 @@ class TokenMap:
         else:
             a_hi, b_hi = len(self.a), len(self.b)
         b_lo = min(b_lo, b_hi)
+        front = k < 0
         if a_hi - a_lo > MAX_GAP or b_hi - b_lo > MAX_GAP:
-            return None
+            if p - a_lo <= a_hi - p:
+                if k < 0:
+                    return None
+                a_hi, b_hi = min(a_hi, a_lo + MAX_GAP), min(b_hi, b_lo + MAX_GAP)
+            else:
+                if k + 1 >= len(self.ai):
+                    return None
+                a_lo, b_lo = max(a_lo, a_hi - MAX_GAP), max(b_lo, b_hi - MAX_GAP)
+                front = True  # the window's left edge is a cut, not an anchor
+            if not a_lo <= p < a_hi:
+                return None
         off = p - a_lo
         matcher = SequenceMatcher(None, self.a[a_lo:a_hi], self.b[b_lo:b_hi], autojunk=False)
         for tag, i1, i2, j1, j2 in matcher.get_opcodes():
             if i1 <= off < i2:
                 if tag == "equal":
                     return b_lo + j1 + off - i1
-                # Replaced words: align from the right, where the next anchor is.
+                if front:
+                    return b_lo + j2
                 return b_lo + max(j1, j2 - (i2 - off))
         return b_hi
+
+
+def clip_to(spans: list[PageSpan], floor: int) -> list[PageSpan]:
+    """Spans with nothing before *floor* (a header the library added to the text)."""
+    out = []
+    for span in spans:
+        if span.start is None or span.start >= floor:
+            out.append(span)
+        elif span.end is not None and span.end <= floor:
+            out.append(PageSpan(span.page, None, None, empty=span.empty))
+        else:
+            out.append(PageSpan(span.page, floor, span.end, empty=span.empty))
+    return out
 
 
 def _words(form: Normalized) -> list[str]:

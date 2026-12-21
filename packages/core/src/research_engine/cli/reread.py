@@ -262,6 +262,7 @@ def _build_rules(
 async def _reread(document_id: UUID, options: dict[str, Any]) -> dict[str, Any]:
     from research_engine.adapters.ocr.internet_archive import (
         InternetArchive,
+        header_end,
         identifier_from_text,
     )
     from research_engine.composition import build_container
@@ -269,7 +270,7 @@ async def _reread(document_id: UUID, options: dict[str, Any]) -> dict[str, Any]:
     from research_engine.services.ingestion.pipeline import run_chunking
     from research_engine.services.ingestion.structure import node_tree_for
     from research_engine.services.ocr.normalize import NORMALIZATION_VERSION
-    from research_engine.services.ocr.pages import locate_pages
+    from research_engine.services.ocr.pages import clip_to, locate_pages
     from research_engine.services.ocr.reread import (
         ASSESSOR,
         PIPELINE_VERSION,
@@ -313,7 +314,7 @@ async def _reread(document_id: UUID, options: dict[str, Any]) -> dict[str, Any]:
             raise typer.BadParameter("the text names no Internet Archive item; pass --identifier")
 
         page_texts = await archive.page_texts(ident)
-        spans = locate_pages(text, page_texts)
+        spans = clip_to(locate_pages(text, page_texts), header_end(text))
         labels = await archive.page_labels(ident)
 
         intervals = list(zip(options["at"], [a + 1 for a in options["at"]], strict=True))

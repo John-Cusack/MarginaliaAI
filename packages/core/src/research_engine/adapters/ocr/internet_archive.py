@@ -59,6 +59,19 @@ def identifier_from_text(text: str) -> str | None:
     return match.group(1) if match else None
 
 
+def header_end(text: str) -> int:
+    """Where the library's own header (title, ``Source:`` line) ends, 0 if none.
+
+    A re-read never writes over it: it is not on any page of the scan, and
+    the ``Source:`` line is how the next re-read finds the item.
+    """
+    match = SOURCE_LINE.search(text[:2000])
+    if not match:
+        return 0
+    end = text.find("\n", match.end())
+    return len(text) if end < 0 else end + 1
+
+
 def _safe_xml(data: bytes) -> ET.Element:
     """Parse XML from the Archive, refusing entity declarations outright."""
     if b"<!ENTITY" in data[:100_000]:

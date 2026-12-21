@@ -14,7 +14,7 @@ from research_engine.services.ocr.consensus import (
     vocabulary_from,
 )
 from research_engine.services.ocr.normalize import comparison_form, display_form, tokenize
-from research_engine.services.ocr.pages import locate_pages
+from research_engine.services.ocr.pages import PageSpan, locate_pages
 
 # --- normalization ---------------------------------------------------------
 
@@ -258,11 +258,18 @@ def test_locate_pages_reports_a_page_it_cannot_find():
 
 
 def test_locate_pages_survives_a_damaged_running_head():
+    before = "Il était une fois un roi qui avait trois fils et une fille unique."
     damaged = "l38 MEMOlRES\nail fiit iner le géant qui devait un jour sortir du celle enveloppe"
-    doc = "avant. 38 MEMOIRES\nail fiit iner le géant qui devait un jour sortir du celle enveloppe"
+    body = "38 MEMOIRES\nail fiit iner le géant qui devait un jour sortir du celle enveloppe"
+    # Between two pages, the damaged head is counted back from the page's words.
+    doc = before + " " + body
+    spans = locate_pages(doc, [before, damaged])
+    assert doc[spans[1].start :].startswith("38 MEMOIRES")
+    assert doc[spans[0].start : spans[0].end].strip() == before
+    # On a first page, nothing before the first matching words is taken in.
+    doc = "avant. " + body
     [span] = locate_pages(doc, [damaged])
-    assert span.start is not None
-    assert doc[span.start :].startswith("38 MEMOIRES")
+    assert doc[span.start :].startswith("ail fiit")
 
 
 def test_a_repeated_running_head_does_not_pull_a_page_onto_its_neighbour():
@@ -282,6 +289,43 @@ def test_a_repeated_running_head_does_not_pull_a_page_onto_its_neighbour():
     assert [s.start is not None for s in spans] == [True, True, True]
     assert library[spans[1].start : spans[1].end].strip().endswith("le Valais.")
     assert library[spans[2].start : spans[2].end].startswith("CORRESPONDANCE DE NAPOLÉON")
+
+
+def test_an_excerpt_is_located_and_its_header_kept_off_the_page():
+    from research_engine.adapters.ocr.internet_archive import header_end
+    from research_engine.services.ocr import pages as pages_module
+    from research_engine.services.ocr.pages import clip_to
+
+    # A volume of many articles; the library holds one, under its own header.
+    filler = [
+        f"Page {n} d'un autre article sur le chanvre, mot{n} et encore mot{n}b, rouissage {n}."
+        for n in range(60)
+    ]
+    article = [
+        "DE LA TAILLE. 551\nMÉMOIRE SUR LA TAILLE DE L'HOMME EN FRANCE.\n"
+        "L'accroissement en hauteur du corps de l'homme est ordinairement achevé.",
+        "DE LA TAILLE. 552\nLes conscrits de la Seine mesuraient en moyenne cinq pieds deux pouces.",
+    ]
+    library = (
+        "Villermé, Mémoire sur la taille\n"
+        "Source: Internet Archive, https://archive.org/details/BIUSante_x (this article only)\n\n"
+        "MÉMOIRE SUR LA TAILLE DE L'HOMME EN FRANCE.\n"
+        "L'accroissement en hauteur du corps de l'homme est ordinairement achevé.\n" + article[1]
+    )
+    old_gap = pages_module.MAX_GAP
+    pages_module.MAX_GAP = 200  # the filler stands for a long volume
+    try:
+        spans = locate_pages(library, filler + article)
+    finally:
+        pages_module.MAX_GAP = old_gap
+    first, second = spans[60], spans[61]
+    assert first.start is not None and second.start is not None
+    assert library[first.start :].startswith("MÉMOIRE SUR LA TAILLE")
+    assert library[second.start : second.end].startswith("DE LA TAILLE. 552")
+    floor = header_end(library)
+    assert library[floor:].startswith("\nMÉMOIRE") or library[floor:].startswith("MÉMOIRE")
+    clipped = clip_to([PageSpan(0, 0, floor + 5), PageSpan(1, 0, floor)], floor)
+    assert clipped[0].start == floor and clipped[1].start is None
 
 
 def test_page_finder_in_another_scan():
