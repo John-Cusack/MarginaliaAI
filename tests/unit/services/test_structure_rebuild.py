@@ -183,6 +183,16 @@ class TestIngestDatesItsSections:
         assert nodes[1].metadata["date_start"].startswith("1862-09-20")
         assert "date_start" not in sections[0], "the caller's metadata is not written to"
 
+    def test_a_parser_section_without_a_span_is_skipped_not_fatal(self):
+        sections = [
+            {"char_start": None, "char_end": None, "heading": "Unplaced", "level": 2},
+            {"char_start": 0, "char_end": len(VOLUME), "heading": "All", "level": 1},
+        ]
+        assert [n.title for n in node_tree_for(VOLUME, title="Papers", sections=sections)] == [
+            "Papers",
+            "All",
+        ]
+
     def test_without_parser_sections_the_text_decides(self):
         assert node_tree_for(VOLUME, sections=None) == node_tree_for(VOLUME)
         assert node_tree_for(VOLUME, sections=[]) == node_tree_for(VOLUME)

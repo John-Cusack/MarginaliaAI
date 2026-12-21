@@ -201,11 +201,12 @@ def dated_sections(
         return sections
     century = dominant_century(text)
     for section in sections:
-        opening = text[
-            section["char_start"] : min(
-                section["char_start"] + DATELINE_WINDOW, section["char_end"]
-            )
-        ]
+        start, end = section.get("char_start"), section.get("char_end")
+        if start is None or end is None:
+            # A parser may report a section it could not place; the tree
+            # skips it, and there is no opening here to read a date from.
+            continue
+        opening = text[start : min(start + DATELINE_WINDOW, end)]
         found = scan_dates(opening, century=century)
         if not found:
             continue
