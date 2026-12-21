@@ -70,6 +70,8 @@ class PageOutcome:
     failures: dict[str, str] = field(default_factory=dict)
     consensus: PageConsensus | None = None
     skipped: str | None = None
+    #: The page image the image readers read.
+    image: str | None = None
     seconds: float = 0.0
 
 
@@ -151,6 +153,7 @@ class Rereader:
         if any(r.needs_image for r in self.readers):
             try:
                 image = await self.archive.page_image(identifier, span.page)
+                outcome.image = str(image)
             except Exception as exc:  # noqa: BLE001 - reported per page, the run goes on
                 outcome.failures["page-image"] = str(exc)
         request = PageRequest(

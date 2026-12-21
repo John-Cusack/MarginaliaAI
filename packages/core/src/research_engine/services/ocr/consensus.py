@@ -97,6 +97,8 @@ class Decision:
     box: Box | None = None
     #: The agreed words either side, to find the dispute by.
     context: tuple[str, str] = ("", "")
+    #: Whether it touches a place the re-read was asked about.
+    focus: bool = True
 
 
 class MajorityRule:
@@ -343,6 +345,7 @@ async def decide(
                     base_raw,
                     ctx.box,
                     (left, right),
+                    ctx.focus,
                 )
             )
             continue
@@ -364,6 +367,7 @@ async def decide(
                 base_raw,
                 ctx.box,
                 (left, right),
+                ctx.focus,
             )
         )
     return decisions
