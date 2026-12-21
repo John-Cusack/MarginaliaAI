@@ -475,6 +475,7 @@ async def _reread(document_id: UUID, options: dict[str, Any]) -> dict[str, Any]:
                             "box": list(d.box) if d.box else None,
                             "context": list(d.context),
                             "focus": d.focus,
+                            "id": d.id,
                         }
                         for d in (o.consensus.decisions if o.consensus else [])
                     ],

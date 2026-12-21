@@ -27,6 +27,8 @@ The rules, in the order `default_rules` gives them:
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections import Counter
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, Protocol
@@ -99,6 +101,8 @@ class Decision:
     context: tuple[str, str] = ("", "")
     #: Whether it touches a place the re-read was asked about.
     focus: bool = True
+    #: `dispute_id`: the key a file of adjudications names it by.
+    id: str = ""
 
 
 class MajorityRule:
@@ -231,6 +235,15 @@ class ChooserRule:
         return Choice(index, self.name, reason)
 
 
+def dispute_id(ctx: DisputeContext) -> str:
+    """A stable name for one dispute: its page, place and candidates."""
+    body = json.dumps(
+        [ctx.page, ctx.dispute.start, ctx.dispute.end, [c.key for c in ctx.candidates]],
+        ensure_ascii=False,
+    )
+    return hashlib.sha256(body.encode()).hexdigest()[:16]
+
+
 def vocabulary_from(texts: Iterable[str], *, min_count: int = 3) -> set[str]:
     """Words occurring at least ``min_count`` times across *texts*.
 
@@ -346,6 +359,7 @@ async def decide(
                     ctx.box,
                     (left, right),
                     ctx.focus,
+                    dispute_id(ctx),
                 )
             )
             continue
@@ -368,6 +382,7 @@ async def decide(
                 ctx.box,
                 (left, right),
                 ctx.focus,
+                dispute_id(ctx),
             )
         )
     return decisions

@@ -17,7 +17,6 @@ not one of the options is no answer (`ChooserRule` enforces the same).
 from __future__ import annotations
 
 import base64
-import hashlib
 import io
 import json
 import re
@@ -26,6 +25,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import httpx
+
+from research_engine.services.ocr.consensus import dispute_id
 
 if TYPE_CHECKING:
     from research_engine.services.ocr.align import Box
@@ -164,15 +165,6 @@ class ClaudeJudge:
         if index is None:
             return None
         return index, f"Claude chose option {LETTERS[index]} looking at the page"
-
-
-def dispute_id(ctx: DisputeContext) -> str:
-    """A stable name for one dispute: its page, place and candidates."""
-    body = json.dumps(
-        [ctx.page, ctx.dispute.start, ctx.dispute.end, [c.key for c in ctx.candidates]],
-        ensure_ascii=False,
-    )
-    return hashlib.sha256(body.encode()).hexdigest()[:16]
 
 
 def export_dispute(ctx: DisputeContext, folder: Path) -> dict[str, Any]:
