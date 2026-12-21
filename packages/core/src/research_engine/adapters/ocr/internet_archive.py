@@ -11,10 +11,16 @@ What is read, per item:
   identifier) and its OCR engine.
 * page texts — ``_hocr_searchtext.txt.gz`` cut by ``_hocr_pageindex.json.gz``,
   or, for items that have no page index, the pages of ``_djvu.xml``.
-* page labels — ``_page_numbers.json``, the printed page number of each page.
+* leaves — which scanned leaf each page of text comes from, which page image
+  shows it and its printed page number. The text has a page for every leaf
+  (hOCR) or names its leaf (DjVu XML ``usemap``); the images number only the
+  leaves shown to readers, so covers, colour cards and foldouts shift them.
+  ``_page_numbers.json`` lists those leaves in order with their printed page
+  numbers; ``_scandata.xml`` (``addToAccessFormats``) is the fallback.
 * page images — ``/download/<id>/page/n<N>.jpg``, one page at a time.
-* full text — ``_djvu.txt`` of *another* scan of the same edition, which is a
-  reader of its own: another copy, another scanner, another OCR run.
+* full text — the search text (or ``_djvu.txt``) of *another* scan of the same
+  edition, which is a reader of its own: another copy, another scanner,
+  another OCR run.
 """
 
 from __future__ import annotations
@@ -26,6 +32,7 @@ import json
 import re
 import time
 import xml.etree.ElementTree as ET
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlencode
@@ -73,6 +80,84 @@ def djvu_xml_pages(data: bytes) -> list[str]:
     return pages
 
 
+def djvu_xml_leaves(data: bytes) -> list[int | None]:
+    """The leaf number of each DjVu XML page, from its ``usemap`` (``<id>_0012.djvu``)."""
+    root = _safe_xml(data)
+    leaves: list[int | None] = []
+    for obj in root.iter("OBJECT"):
+        match = re.search(r"_(\d+)\.djvu$", obj.get("usemap", ""))
+        leaves.append(int(match.group(1)) if match else None)
+    return leaves
+
+
+def _local(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1]
+
+
+def scandata_shown(data: bytes) -> list[tuple[int, str | None]]:
+    """The leaves shown in the item's page images, in order, with printed page numbers."""
+    root = _safe_xml(data)
+    shown: list[tuple[int, str | None]] = []
+    for page in root.iter():
+        if _local(page.tag) != "page":
+            continue
+        leaf = page.get("leafNum") or ""
+        if not leaf.isdigit():
+            continue
+        fields = {_local(child.tag): (child.text or "").strip() for child in page}
+        if fields.get("addToAccessFormats", "true").lower() == "false":
+            continue
+        shown.append((int(leaf), fields.get("pageNumber") or None))
+    return shown
+
+
+def page_numbers_shown(data: Any) -> list[tuple[int, str | None]] | None:
+    """The same list from ``_page_numbers.json``, None if it lacks leaf numbers."""
+    pages = data.get("pages") if isinstance(data, dict) else None
+    if not isinstance(pages, list):
+        return None
+    shown: list[tuple[int, str | None]] = []
+    for page in pages:
+        leaf = page.get("leafNum") if isinstance(page, dict) else None
+        if not isinstance(leaf, int):
+            return None
+        shown.append((leaf, str(page.get("pageNumber") or "") or None))
+    return shown
+
+
+@dataclass(frozen=True)
+class Leaf:
+    """Where one page of an item's text sits among its scanned leaves."""
+
+    leaf: int
+    #: N of ``/page/n<N>.jpg``; None when the leaf is not among the page images.
+    image: int | None
+    #: The printed page number, None where there is none.
+    label: str | None
+
+
+def leaf_map(
+    text_leaves: list[int | None], shown: list[tuple[int, str | None]] | None
+) -> list[Leaf]:
+    """Join the text's pages to the page images by leaf number.
+
+    Without a list of shown leaves the only guess left is that text page N is
+    image N, which holds for scans with no hidden leaves.
+    """
+    if shown is None:
+        return [
+            Leaf(leaf=i if leaf is None else leaf, image=i, label=None)
+            for i, leaf in enumerate(text_leaves)
+        ]
+    position = {leaf: (n, label) for n, (leaf, label) in enumerate(shown)}
+    out = []
+    for i, leaf in enumerate(text_leaves):
+        number = i if leaf is None else leaf
+        image, label = position.get(number, (None, None))
+        out.append(Leaf(leaf=number, image=image, label=label))
+    return out
+
+
 def search_text_pages(search_text: str, page_index: list[Any]) -> list[str]:
     """Cut the search text into pages; each index entry starts ``[start, end, ...]``."""
     return [search_text[int(entry[0]) : int(entry[1])] for entry in page_index]
@@ -98,6 +183,8 @@ class InternetArchive:
         self.fetched: list[tuple[str, int]] = []
         #: Every file that was needed and not in the cache.
         self.missing: list[str] = []
+        self._text_leaves: dict[str, list[int | None]] = {}
+        self._leaves: dict[str, list[Leaf]] = {}
 
     async def close(self) -> None:
         if self._client is not None and self._own_client:
@@ -128,7 +215,7 @@ class InternetArchive:
             try:
                 for attempt in range(3):
                     response = await self._http().get(url)
-                    if response.status_code in (429, 502, 503, 504) and attempt < 2:
+                    if response.status_code in (429, 500, 502, 503, 504) and attempt < 2:
                         await asyncio.sleep(5 * (attempt + 1))
                         continue
                     response.raise_for_status()
@@ -177,30 +264,59 @@ class InternetArchive:
             text = gzip.decompress(
                 (await self._item_file(identifier, text_name)).read_bytes()
             ).decode("utf-8")
+            # The hOCR has a page for every scanned leaf, numbered from 0.
+            self._text_leaves[identifier] = list(range(len(index)))
             return search_text_pages(text, index)
         xml_name = self.file_named(meta, "Djvu XML")
         if xml_name:
-            return djvu_xml_pages((await self._item_file(identifier, xml_name)).read_bytes())
+            data = (await self._item_file(identifier, xml_name)).read_bytes()
+            self._text_leaves[identifier] = djvu_xml_leaves(data)
+            return djvu_xml_pages(data)
         raise ReaderFailed(f"{identifier} has neither a page index nor DjVu XML")
 
-    async def page_labels(self, identifier: str, page_count: int) -> list[str | None]:
-        """The printed page number of each page, None where there is none."""
+    async def leaves(self, identifier: str) -> list[Leaf]:
+        """Leaf, page image and printed page number of each page of the item's text."""
+        if identifier in self._leaves:
+            return self._leaves[identifier]
+        if identifier not in self._text_leaves:
+            await self.page_texts(identifier)
         meta = await self.metadata(identifier)
+        shown: list[tuple[int, str | None]] | None = None
         name = self.file_named(meta, "Page Numbers JSON")
-        if not name:
-            return [None] * page_count
-        data = json.loads((await self._item_file(identifier, name)).read_text(encoding="utf-8"))
-        pages = data.get("pages", []) if isinstance(data, dict) else []
-        if len(pages) != page_count:
-            return [None] * page_count
-        return [str(p.get("pageNumber") or "") or None for p in pages]
+        if name:
+            data = json.loads((await self._item_file(identifier, name)).read_text(encoding="utf-8"))
+            shown = page_numbers_shown(data)
+        if shown is None:
+            name = self.file_named(meta, "Scandata")
+            if name:
+                shown = scandata_shown((await self._item_file(identifier, name)).read_bytes())
+        self._leaves[identifier] = leaf_map(self._text_leaves[identifier], shown)
+        return self._leaves[identifier]
+
+    async def page_labels(self, identifier: str) -> list[str | None]:
+        """The printed page number of each page of the item's text."""
+        return [leaf.label for leaf in await self.leaves(identifier)]
 
     async def page_image(self, identifier: str, index: int) -> Path:
-        dest = self.item_dir(identifier) / "pages" / f"n{index:04d}.jpg"
-        return await self._get(f"{BASE}/download/{identifier}/page/n{index}.jpg", dest)
+        """The scan of page ``index`` of the item's text (not image ``index``)."""
+        leaves = await self.leaves(identifier)
+        if not 0 <= index < len(leaves):
+            raise ReaderFailed(f"{identifier} has no text page {index}")
+        image = leaves[index].image
+        if image is None:
+            raise ReaderFailed(
+                f"leaf {leaves[index].leaf} of {identifier} is not among its page images"
+            )
+        dest = self.item_dir(identifier) / "pages" / f"n{image:04d}.jpg"
+        return await self._get(f"{BASE}/download/{identifier}/page/n{image}.jpg", dest)
 
     async def full_text(self, identifier: str) -> str:
+        """The item's whole OCR text: the compressed search text when there is one."""
         meta = await self.metadata(identifier)
+        name = self.file_named(meta, "OCR Search Text")
+        if name:
+            data = (await self._item_file(identifier, name)).read_bytes()
+            return gzip.decompress(data).decode("utf-8", errors="replace")
         name = self.file_named(meta, "DjVuTXT")
         if not name:
             raise ReaderFailed(f"{identifier} has no OCR text")

@@ -19,6 +19,7 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from difflib import SequenceMatcher
 from typing import TYPE_CHECKING, Any
 
 from research_engine.adapters.ocr import PageRequest, ReaderFailed
@@ -40,6 +41,22 @@ PIPELINE_VERSION = "1"
 ASSESSOR = "marginalia-ocr-consensus"
 #: Name of the base reader: the text the library already holds.
 BASE_READER = "library"
+#: A reader whose tokens cover less of the library page than this is taken to
+#: have read some other page (a wrong image, a misplaced other scan), and is
+#: dropped from the page rather than flooding it with disputes.
+MIN_AGREEMENT = 0.4
+#: Pages shorter than this many tokens are too short to judge agreement on.
+AGREEMENT_MIN_TOKENS = 30
+
+
+def agreement(base: Reading, other: Reading) -> float:
+    """Share of the base reading's tokens that the other reading has, in order."""
+    a = [t.text for t in base.tokens]
+    if not a:
+        return 1.0
+    b = [t.text for t in other.tokens]
+    blocks = SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks()
+    return sum(block.size for block in blocks) / len(a)
 
 
 @dataclass
@@ -82,6 +99,40 @@ class Rereader:
         self.rules = list(rules)
         self.min_readers = min_readers
 
+    async def prepare(self, document_text: str, identifier: str, spans: Sequence[PageSpan]) -> int:
+        """Fetch the pages' images and let batch readers read them all in one run.
+
+        Returns how many page readings were made. Anything that fails here is
+        tried again, and reported, page by page in `read_page`.
+        """
+        batch_readers = [r for r in self.readers if hasattr(r, "prepare")]
+        if not batch_readers:
+            return 0
+        requests = []
+        for span in spans:
+            if span.start is None:
+                continue
+            try:
+                image = await self.archive.page_image(identifier, span.page)
+            except Exception:  # noqa: BLE001, S112 - read_page reports it
+                continue
+            requests.append(
+                PageRequest(
+                    identifier=identifier,
+                    index=span.page,
+                    base_text="",
+                    image=image,
+                    position=span.start / max(1, len(document_text)),
+                )
+            )
+        made = 0
+        for reader in batch_readers:
+            try:
+                made += await reader.prepare(requests)
+            except Exception:  # noqa: BLE001, S112 - read_page reads page by page
+                continue
+        return made
+
     async def read_page(
         self, document_text: str, identifier: str, span: PageSpan, label: str | None
     ) -> PageOutcome:
@@ -103,6 +154,7 @@ class Rereader:
             image=image,
             position=span.start / max(1, len(document_text)),
         )
+        base = Reading(BASE_READER, base_raw)
         others: list[Reading] = []
         for reader in self.readers:
             if reader.needs_image and image is None:
@@ -114,13 +166,20 @@ class Rereader:
                 outcome.failures[reader.name] = str(exc)
                 continue
             outcome.readings[reader.name] = text.raw
-            others.append(Reading(reader.name, text.raw, char_boxes=text.char_boxes))
+            reading = Reading(reader.name, text.raw, char_boxes=text.char_boxes)
+            share = agreement(base, reading)
+            if len(base.tokens) >= AGREEMENT_MIN_TOKENS and share < MIN_AGREEMENT:
+                outcome.failures[reader.name] = (
+                    f"its text has only {share:.0%} of the library page's words: "
+                    "it seems to read another page"
+                )
+                continue
+            others.append(reading)
 
         if not others:
             outcome.skipped = "no reader besides the library produced this page"
             outcome.seconds = time.monotonic() - started
             return outcome
-        base = Reading(BASE_READER, base_raw)
         alignment = align(base, others)
         page_name = f"{identifier}:n{span.page}"
         decisions = await decide(

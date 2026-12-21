@@ -6,11 +6,15 @@ segmenter, and a recognition model such as CATMuS-Print, which was trained on
 French print from the sixteenth century to the twentieth. Its errors are a
 different model's errors from Tesseract's and from the Internet Archive's
 ABBYY, which is what a consensus needs.
+
+Loading the model takes longer than reading a page, so `read_batch` reads many
+pages in one run; `read` is the one-page case.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import shutil
 import tempfile
 from pathlib import Path
@@ -23,6 +27,10 @@ INSTALL_HINT = (
     "`~/.local/share/kraken/bin/kraken get 10.5281/zenodo.10592716` (CATMuS-Print), and pass "
     "--kraken ~/.local/share/kraken/bin/kraken --kraken-model <model file>."
 )
+
+
+#: Pages per Kraken run in `read_batch`.
+BATCH = 40
 
 
 class KrakenReader:
@@ -43,6 +51,11 @@ class KrakenReader:
         self.timeout = timeout
         self.name = name
 
+    def settings(self) -> str:
+        model = Path(self.model)
+        size = model.stat().st_size if model.is_file() else 0
+        return f"model={model.name} bytes={size} segment=baseline"
+
     async def check(self) -> str:
         if shutil.which(self.executable) is None:
             raise ReaderUnavailable(INSTALL_HINT)
@@ -57,41 +70,69 @@ class KrakenReader:
         out, _ = await proc.communicate()
         return f"{out.decode(errors='replace').strip()} model={Path(self.model).name}"
 
-    def command(self, image: Path, output: Path) -> list[str]:
+    def command(self, pairs: list[tuple[Path, Path]]) -> list[str]:
         args = [self.executable]
         if self.device:
             args += ["-d", self.device]
-        return [
-            *args,
-            "-i",
-            str(image),
-            str(output),
-            "segment",
-            "-bl",
-            "ocr",
-            "-m",
-            str(self.model),
-        ]
+        for image, output in pairs:
+            args += ["-i", str(image), str(output)]
+        return [*args, "segment", "-bl", "ocr", "-m", str(self.model)]
+
+    async def _run(self, pairs: list[tuple[Path, Path]]) -> str:
+        """Run Kraken over the pairs; return its error output's tail if it failed."""
+        proc = await asyncio.create_subprocess_exec(
+            *self.command(pairs),
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        # The model load, then a few seconds a page.
+        limit = self.timeout + 30.0 * (len(pairs) - 1)
+        try:
+            _, err = await asyncio.wait_for(proc.communicate(), limit)
+        except TimeoutError as exc:
+            proc.kill()
+            await proc.wait()
+            raise ReaderFailed(f"kraken took longer than {limit:.0f} s") from exc
+        if proc.returncode != 0:
+            tail = err.decode(errors="replace").strip().splitlines()[-3:]
+            return " / ".join(tail) or "kraken failed"
+        return ""
+
+    def _text(self, output: Path) -> PageText | None:
+        if not output.exists():
+            return None
+        raw = output.read_text(encoding="utf-8", errors="replace")
+        if not raw.strip():
+            return None
+        return PageText(raw=raw, notes={"model": Path(self.model).name})
 
     async def read(self, page: PageRequest) -> PageText:
         if page.image is None:
             raise ReaderFailed("no page image")
         with tempfile.TemporaryDirectory(prefix="kraken-") as tmp:
             output = Path(tmp) / "page.txt"
-            proc = await asyncio.create_subprocess_exec(
-                *self.command(page.image, output),
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-            try:
-                _, err = await asyncio.wait_for(proc.communicate(), self.timeout)
-            except TimeoutError as exc:
-                proc.kill()
-                raise ReaderFailed(f"kraken took longer than {self.timeout:.0f} s") from exc
-            if proc.returncode != 0 or not output.exists():
-                tail = err.decode(errors="replace").strip().splitlines()[-3:]
-                raise ReaderFailed(" / ".join(tail) or "kraken failed")
-            raw = output.read_text(encoding="utf-8", errors="replace")
-        if not raw.strip():
-            raise ReaderFailed("kraken read no text")
-        return PageText(raw=raw, notes={"model": Path(self.model).name})
+            error = await self._run([(page.image, output)])
+            text = self._text(output)
+        if text is None:
+            raise ReaderFailed(error or "kraken read no text")
+        return text
+
+    async def read_batch(self, images: list[Path]) -> dict[Path, PageText]:
+        """Read many pages, loading the model once per `BATCH` pages.
+
+        Pages Kraken could not read are left out; `read` tries them again
+        one at a time.
+        """
+        results: dict[Path, PageText] = {}
+        for start in range(0, len(images), BATCH):
+            chunk = images[start : start + BATCH]
+            with tempfile.TemporaryDirectory(prefix="kraken-") as tmp:
+                pairs = [(image, Path(tmp) / f"{n:04d}.txt") for n, image in enumerate(chunk)]
+                # A timeout still leaves the pages read before it.
+                with contextlib.suppress(ReaderFailed):
+                    await self._run(pairs)
+                for image, output in pairs:
+                    text = self._text(output)
+                    if text is not None:
+                        results[image] = text
+        return results

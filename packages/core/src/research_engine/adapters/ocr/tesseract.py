@@ -13,13 +13,12 @@ from __future__ import annotations
 
 import asyncio
 import shutil
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from research_engine.adapters.ocr import PageRequest, PageText, ReaderFailed, ReaderUnavailable
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from research_engine.services.ocr.align import Box
 
 INSTALL_HINT = (
@@ -75,6 +74,15 @@ class TesseractReader:
         self.executable = executable
         self.timeout = timeout
         self.name = name or f"tesseract-{lang}"
+
+    def settings(self) -> str:
+        models = []
+        if self.tessdata_dir is not None:
+            for code in self.lang.split("+"):
+                model = Path(self.tessdata_dir) / f"{code}.traineddata"
+                if model.is_file():
+                    models.append(f"{model.name}:{model.stat().st_size}")
+        return f"lang={self.lang} psm={self.psm} models={','.join(models) or 'system'}"
 
     def _base_args(self) -> list[str]:
         args = [self.executable]

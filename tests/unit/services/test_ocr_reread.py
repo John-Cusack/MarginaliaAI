@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import sys
 from typing import TYPE_CHECKING
 
 import pytest
@@ -12,9 +13,14 @@ from research_engine.adapters.ocr import PageRequest, PageText, ReaderFailed
 from research_engine.adapters.ocr.internet_archive import (
     DownloadRefused,
     InternetArchive,
+    Leaf,
     OtherScanReader,
+    djvu_xml_leaves,
     djvu_xml_pages,
     identifier_from_text,
+    leaf_map,
+    page_numbers_shown,
+    scandata_shown,
     search_text_pages,
 )
 from research_engine.adapters.ocr.judges import (
@@ -32,6 +38,7 @@ from research_engine.services.ocr.pages import PageSpan, locate_pages
 from research_engine.services.ocr.reread import (
     PageOutcome,
     Rereader,
+    agreement,
     edit_distance,
     pages_for_offsets,
     reader_errors,
@@ -80,6 +87,33 @@ def test_djvu_xml_pages_and_entity_refusal():
         djvu_xml_pages(b'<!DOCTYPE x [<!ENTITY a "b">]><x>&a;</x>')
 
 
+def test_leaves_join_text_pages_to_page_images():
+    # Leaves 22 and 23 (a foldout) are hidden, so images after them shift by three.
+    shown = [(leaf, str(leaf - 10)) for leaf in range(1, 30) if leaf not in (22, 23)]
+    leaves = leaf_map(list(range(30)), shown)
+    assert leaves[0] == Leaf(leaf=0, image=None, label=None)
+    assert leaves[21] == Leaf(leaf=21, image=20, label="11")
+    assert leaves[22].image is None and leaves[24] == Leaf(leaf=24, image=21, label="14")
+    # With nothing to say which leaves are shown, text page N is image N.
+    assert [leaf.image for leaf in leaf_map([None, None], None)] == [0, 1]
+    assert page_numbers_shown({"pages": [{"leafNum": 3, "pageNumber": "1"}]}) == [(3, "1")]
+    assert page_numbers_shown({"pages": [{"pageNumber": "1"}]}) is None
+
+
+def test_scandata_and_djvu_name_their_leaves():
+    scandata = b"""<book><pageData>
+      <page leafNum="0"><pageType>Color Card</pageType><addToAccessFormats>false</addToAccessFormats></page>
+      <page leafNum="1"><pageType>Cover</pageType><addToAccessFormats>true</addToAccessFormats></page>
+      <page leafNum="2"><pageType>Normal</pageType><pageNumber>7</pageNumber></page>
+    </pageData></book>"""
+    assert scandata_shown(scandata) == [(1, None), (2, "7")]
+    djvu = (
+        b'<DjVuXML><BODY><OBJECT usemap="bk_0003.djvu"><LINE><WORD>a</WORD></LINE></OBJECT>'
+        b'<OBJECT usemap="odd"></OBJECT></BODY></DjVuXML>'
+    )
+    assert djvu_xml_leaves(djvu) == [3, None]
+
+
 def test_identifier_from_the_library_source_line():
     text = "Titre\nSource: Internet Archive, https://archive.org/details/mmoiresdemadam01abra (uncorrected OCR)\n"
     assert identifier_from_text(text) == "mmoiresdemadam01abra"
@@ -99,17 +133,27 @@ async def test_archive_works_from_its_cache_and_refuses_to_download(tmp_path: Pa
         ],
     }
     (tmp_path / "book1" / "metadata.json").write_text(json.dumps(meta))
-    (item / "book1_hocr_searchtext.txt.gz").write_bytes(gzip.compress(b"un\ndeux\n"))
-    (item / "book1_hocr_pageindex.json.gz").write_bytes(gzip.compress(b"[[0,3,0,0],[3,8,0,0]]"))
-    (item / "book1_page_numbers.json").write_text(
-        json.dumps({"pages": [{"pageNumber": ""}, {"pageNumber": "2"}]})
+    (item / "book1_hocr_searchtext.txt.gz").write_bytes(gzip.compress(b"\nun\ndeux\n"))
+    (item / "book1_hocr_pageindex.json.gz").write_bytes(
+        gzip.compress(b"[[0,0,0,0],[1,4,0,0],[4,9,0,0]]")
     )
-    assert await archive.page_texts("book1") == ["un\n", "deux\n"]
-    assert await archive.page_labels("book1", 2) == [None, "2"]
+    # Leaf 0, the cover, is not among the page images: text page 2 is image n1.
+    (item / "book1_page_numbers.json").write_text(
+        json.dumps({"pages": [{"leafNum": 1, "pageNumber": ""}, {"leafNum": 2, "pageNumber": "2"}]})
+    )
+    assert await archive.page_texts("book1") == ["", "un\n", "deux\n"]
+    assert await archive.page_labels("book1") == [None, None, "2"]
+    assert [leaf.image for leaf in await archive.leaves("book1")] == [None, 0, 1]
     assert await archive.ocr_engine("book1") == "ABBYY FineReader 11.0"
-    with pytest.raises(DownloadRefused):
+    with pytest.raises(ReaderFailed, match="not among its page images"):
         await archive.page_image("book1", 0)
+    with pytest.raises(DownloadRefused):
+        await archive.page_image("book1", 2)
     assert archive.missing and archive.fetched == []
+    cached = tmp_path / "book1" / "pages" / "n0001.jpg"
+    cached.parent.mkdir()
+    cached.write_bytes(b"jpeg")
+    assert await archive.page_image("book1", 2) == cached
     with pytest.raises(ValueError):
         archive.item_dir("../etc")
 
@@ -272,6 +316,31 @@ async def test_readers_needing_images_fail_without_one():
     assert "page-image" in outcome.failures and outcome.failures["img"] == "no page image"
 
 
+LONG = (
+    "L'Empereur passa la revue de la garde dans la cour des Tuileries, puis il monta "
+    "à cheval et suivit le quai jusqu'au pont, où l'attendaient les maréchaux et "
+    "les aides de camp de service, avec les officiers de la maison."
+)
+OTHER = (
+    "Le lendemain on apprit que l'armée autrichienne avait passé l'Inn et que les "
+    "Bavarois se retiraient sur Munich sans livrer bataille, ce qui changeait tout "
+    "le plan de la campagne arrêté au conseil de la veille."
+)
+
+
+async def test_a_reader_of_another_page_is_dropped():
+    assert agreement(Reading("a", LONG), Reading("b", LONG.replace("garde", "gardc"))) > 0.9
+    assert agreement(Reading("a", LONG), Reading("b", OTHER)) < 0.4
+    doc = "Titre\n\n" + LONG + "\n"
+    [span] = locate_pages(doc, [LONG])
+    readers = [TextReader("good", {0: LONG}), TextReader("lost", {0: OTHER})]
+    outcome = await Rereader(FakeArchive(), readers, [MajorityRule()]).read_page(
+        doc, "book", span, None
+    )
+    assert "another page" in outcome.failures["lost"]
+    assert outcome.consensus is not None and outcome.consensus.readers == ["library", "good"]
+
+
 def test_splice_carries_earlier_marks_and_drops_those_on_reread_pages():
     text = "AAAA|BBBB|CCCC"
     from research_engine.services.ocr.consensus import Mark, PageConsensus
@@ -377,3 +446,98 @@ async def test_chooser_rule_sees_page_and_place():
     [decision] = await decide(alignment, [ChooserRule(Judge())], page="book:n1", image="/p.jpg")
     assert decision.rule == "judge" and seen[0].page == "book:n1"
     assert [c.text for c in candidates_for(alignment, alignment.disputes[0])] == ["1", "4"]
+
+
+# --- reading cache and batch reading ---------------------------------------
+
+
+FAKE_KRAKEN = """#!/usr/bin/env python3
+import sys
+args = sys.argv[1:]
+if args == ["--version"]:
+    print("kraken, version 0.0")
+    sys.exit(0)
+pairs = []
+while "-i" in args:
+    at = args.index("-i")
+    pairs.append((args[at + 1], args[at + 2]))
+    del args[at : at + 3]
+open(sys.argv[0] + ".runs", "a").write(str(len(pairs)) + "\\n")
+for image, output in pairs:
+    if "unreadable" not in image:
+        open(output, "w").write("texte de " + image.rsplit("/", 1)[-1] + "\\n")
+"""
+
+
+def _fake_kraken(tmp_path: Path) -> Path:
+    exe = tmp_path / "kraken"
+    exe.write_text(FAKE_KRAKEN)
+    exe.chmod(0o755)
+    return exe
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="runs a script as kraken")
+async def test_kraken_reads_many_pages_in_one_run(tmp_path: Path):
+    from research_engine.adapters.ocr.kraken import KrakenReader
+
+    exe = _fake_kraken(tmp_path)
+    model = tmp_path / "model.mlmodel"
+    model.write_bytes(b"m")
+    images = []
+    for name in ("a.jpg", "b.jpg", "unreadable.jpg"):
+        (tmp_path / name).write_bytes(name.encode())
+        images.append(tmp_path / name)
+    reader = KrakenReader(model=model, executable=str(exe), device="cuda:0")
+    assert reader.command([(images[0], tmp_path / "o.txt")])[:3] == [str(exe), "-d", "cuda:0"]
+    results = await reader.read_batch(images)
+    assert {p.name: t.raw for p, t in results.items()} == {
+        "a.jpg": "texte de a.jpg\n",
+        "b.jpg": "texte de b.jpg\n",
+    }
+    assert (tmp_path / "kraken.runs").read_text() == "3\n"
+    with pytest.raises(ReaderFailed):
+        await reader.read(PageRequest("x", 0, "", image=images[2]))
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="runs a script as kraken")
+async def test_cached_reader_reads_each_image_once(tmp_path: Path):
+    from research_engine.adapters.ocr.cache import CachedReader
+    from research_engine.adapters.ocr.kraken import KrakenReader
+
+    exe = _fake_kraken(tmp_path)
+    model = tmp_path / "model.mlmodel"
+    model.write_bytes(b"m")
+    image = tmp_path / "p.jpg"
+    image.write_bytes(b"page")
+    kraken = KrakenReader(model=model, executable=str(exe))
+    cached = CachedReader(kraken, tmp_path / "readings", f"kraken|{kraken.settings()}")
+    request = PageRequest("x", 0, "", image=image)
+    assert await cached.prepare([request]) == 1
+    assert await cached.prepare([request]) == 0
+    text = await cached.read(request)
+    assert text.raw == "texte de p.jpg\n" and cached.hits == 1
+    assert (tmp_path / "kraken.runs").read_text() == "1\n"
+    # Another model, another signature: the page is read again.
+    other = CachedReader(kraken, tmp_path / "readings", "kraken|another model")
+    assert other.load(image) is None
+
+
+async def test_cached_reader_keeps_character_boxes(tmp_path: Path):
+    from research_engine.adapters.ocr.cache import CachedReader
+
+    class Boxed:
+        name = "boxed"
+        needs_image = True
+        calls = 0
+
+        async def read(self, page):
+            Boxed.calls += 1
+            return PageText(raw="ab", char_boxes=[(0, 0, 5, 5), None])
+
+    image = tmp_path / "p.jpg"
+    image.write_bytes(b"page")
+    cached = CachedReader(Boxed(), tmp_path / "readings", "boxed|1")
+    request = PageRequest("x", 0, "", image=image)
+    first = await cached.read(request)
+    again = await cached.read(request)
+    assert Boxed.calls == 1 and again.char_boxes == first.char_boxes == [(0, 0, 5, 5), None]

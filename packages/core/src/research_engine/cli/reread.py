@@ -70,6 +70,14 @@ def reread(
     download: bool = typer.Option(
         False, "--download", help="Fetch what is not cached from the Internet Archive."
     ),
+    reading_cache: Path | None = typer.Option(
+        None,
+        "--reading-cache",
+        help=(
+            "Where each reader's reading of each page image is kept, so a re-run reads "
+            "nothing twice (default: <data dir>/ocr-reread/readings)."
+        ),
+    ),
     tessdata_dir: Path | None = typer.Option(
         None, "--tessdata-dir", help="Folder holding Tesseract's fra.traineddata."
     ),
@@ -144,8 +152,11 @@ def reread(
     typer.echo(json.dumps(report["summary"], indent=2, ensure_ascii=False))
 
 
-async def _build_readers(options: dict[str, Any], archive: Any) -> tuple[list[Any], dict[str, str]]:
+async def _build_readers(
+    options: dict[str, Any], archive: Any, reading_cache: Path
+) -> tuple[list[Any], dict[str, str]]:
     from research_engine.adapters.ocr import ReaderUnavailable
+    from research_engine.adapters.ocr.cache import CachedReader
     from research_engine.adapters.ocr.internet_archive import OtherScanReader
     from research_engine.adapters.ocr.kraken import KrakenReader
     from research_engine.adapters.ocr.tesseract import TesseractReader
@@ -170,9 +181,11 @@ async def _build_readers(options: dict[str, Any], archive: Any) -> tuple[list[An
     for reader in candidates:
         try:
             versions[reader.name] = await reader.check()
-            readers.append(reader)
         except ReaderUnavailable as exc:
             console.print(f"[yellow]{reader.name} left out: {escape(str(exc))}[/yellow]")
+            continue
+        signature = f"{reader.name}|{versions[reader.name]}|{reader.settings()}"
+        readers.append(CachedReader(reader, reading_cache, signature))
     for ident in options["other_scan"]:
         reader = OtherScanReader(archive, ident)
         try:
@@ -280,7 +293,7 @@ async def _reread(document_id: UUID, options: dict[str, Any]) -> dict[str, Any]:
 
         page_texts = await archive.page_texts(ident)
         spans = locate_pages(text, page_texts)
-        labels = await archive.page_labels(ident, len(page_texts))
+        labels = await archive.page_labels(ident)
 
         intervals = list(zip(options["at"], [a + 1 for a in options["at"]], strict=True))
         for needle in options["quote"]:
@@ -298,12 +311,18 @@ async def _reread(document_id: UUID, options: dict[str, Any]) -> dict[str, Any]:
                 "no page chosen, or none of the chosen places is on a located page"
             )
 
-        readers, versions = await _build_readers(options, archive)
+        readers, versions = await _build_readers(
+            options, archive, options["reading_cache"] or base_dir / "readings"
+        )
         if not readers:
             raise typer.BadParameter("no reader besides the library's own text is available")
         rules, exported = _build_rules(options, text, container)
         rereader = Rereader(archive, readers, rules, min_readers=options["min_readers"])
 
+        located = [spans[i] for i in wanted if 0 <= i < len(spans) and spans[i].start is not None]
+        made = await rereader.prepare(text, ident, located)
+        if made:
+            console.print(f"{made} page readings made in batch")
         outcomes = []
         for index in wanted:
             span = spans[index] if 0 <= index < len(spans) else None
@@ -385,7 +404,8 @@ async def _reread(document_id: UUID, options: dict[str, Any]) -> dict[str, Any]:
             "cer_against_consensus": {r: round(n / chars, 4) for r, n in errors.items()}
             if chars
             else {},
-            "changed_characters": len(spliced.text) - len(text),
+            "length_change": len(spliced.text) - len(text),
+            "readings_reused": {r.name: r.hits for r in readers if hasattr(r, "hits")},
             "exported_disputes": len(exported),
             "downloaded": {
                 "files": len(archive.fetched),
