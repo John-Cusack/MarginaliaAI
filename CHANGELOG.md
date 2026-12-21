@@ -73,13 +73,20 @@ Requires migrations `021_text_assessments` and `022_document_supersession`
   one is named with how to install it, and the run goes on without it.
 - Readings are compared after NFC, ligature, quote and whitespace
   normalisation and aligned word by word. Text is kept only where every
-  reader agrees. A dispute is settled by a majority of all readers but one
-  (at least three agreeing), by the book's own vocabulary (never for
-  numbers), or by a judge — a local vision model (`--vlm gemma3:4b`), Claude
-  (`--claude`) or a file of adjudications (`--adjudications`) — and every
-  rule may only choose among the readers' candidates. A settled dispute is
-  marked `tie_break`, an unsettled one `uncertain`; both keep every candidate
-  and the readers behind it.
+  reader agrees (case and accents count). A dispute is settled by a majority
+  of all readers but one (at least three agreeing), by the book's own
+  vocabulary (never for numbers), or by a judge — a local vision model
+  (`--vlm gemma3:4b`), Claude (`--claude`) or a file of adjudications
+  (`--adjudications`) — and every rule may only choose among the readers'
+  candidates. A settled dispute is marked `tie_break`, an unsettled one
+  `uncertain` (storing the reading most readers gave); both keep every
+  candidate and the readers behind it.
+- The vision model is asked twice with the options reversed and counts only
+  an answer given both times; it may break a tie or side with the reading
+  most readers gave, never overrule it, and it is not shown disputes about
+  what text is there at all (a reader with nothing, lines read in another
+  order). `--judge-only-chosen` limits the judges and `--export-disputes` to
+  disputes touching the chosen places.
 - The transcription assessment is written `complete=False`: only the re-read
   pages were compared. Marks from earlier re-reads of other pages are
   carried to their new offsets. `report.json` gives per-reader character

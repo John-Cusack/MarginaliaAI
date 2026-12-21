@@ -101,8 +101,9 @@ def reread(
         False,
         "--judge-only-chosen",
         help=(
-            "Give --vlm and --claude only the disputes that touch the places chosen with "
-            "--at, --quote or --offsets-file; the rest of each page is still compared and marked."
+            "Give --vlm and --claude, and --export-disputes, only the disputes that touch the "
+            "places chosen with --at, --quote or --offsets-file; the rest of each page is still "
+            "compared and marked."
         ),
     ),
     claude: bool = typer.Option(
@@ -250,7 +251,8 @@ def _build_rules(
             name = "export"
 
             async def choose(self, ctx: Any) -> None:
-                exported.append(export_dispute(ctx, folder))
+                if ctx.focus or not options["judge_only_chosen"]:
+                    exported.append(export_dispute(ctx, folder))
                 return None
 
         rules.append(Export())
@@ -422,6 +424,7 @@ async def _reread(document_id: UUID, options: dict[str, Any]) -> dict[str, Any]:
                 "tie_break": sum(1 for m in spliced.marks if m["kind"] == "tie_break"),
                 "uncertain": sum(1 for m in spliced.marks if m["kind"] == "uncertain"),
             },
+            "compared_characters": chars,
             "cer_against_consensus": {r: round(n / chars, 4) for r, n in errors.items()}
             if chars
             else {},
