@@ -340,7 +340,11 @@ async def _reread(document_id: UUID, options: dict[str, Any]) -> dict[str, Any]:
         rules, exported = _build_rules(options, text, container)
         rereader = Rereader(archive, readers, rules, min_readers=options["min_readers"])
 
-        located = [spans[i] for i in wanted if 0 <= i < len(spans) and spans[i].start is not None]
+        located = [
+            spans[i]
+            for i in wanted
+            if 0 <= i < len(spans) and spans[i].start is not None and spans[i].end is not None
+        ]
         made = await rereader.prepare(text, ident, located)
         if made:
             console.print(f"{made} page readings made in batch")
