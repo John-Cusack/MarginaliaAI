@@ -12,9 +12,11 @@ What is read, per item:
 * page texts — ``_hocr_searchtext.txt.gz`` cut by ``_hocr_pageindex.json.gz``,
   or, for items that have no page index, the pages of ``_djvu.xml``.
 * leaves — which scanned leaf each page of text comes from, which page image
-  shows it and its printed page number. The text has a page for every leaf
-  (hOCR) or names its leaf (DjVu XML ``usemap``); the images number only the
-  leaves shown to readers, so covers, colour cards and foldouts shift them.
+  shows it and its printed page number. The hOCR has one page per image in the
+  processed JP2 zip, whose file names carry leaf numbers (read from the zip's
+  listing; a zip may start at leaf 1 or skip one), and DjVu XML names its leaf
+  (``usemap``); the images number only the leaves shown to readers, so covers,
+  colour cards and foldouts shift them.
   ``_page_numbers.json`` lists those leaves in order with their printed page
   numbers; ``_scandata.xml`` (``addToAccessFormats``) is the fallback.
 * page images — ``/download/<id>/page/n<N>.jpg``, one page at a time.
@@ -101,6 +103,11 @@ def djvu_xml_leaves(data: bytes) -> list[int | None]:
         match = re.search(r"_(\d+)\.djvu$", obj.get("usemap", ""))
         leaves.append(int(match.group(1)) if match else None)
     return leaves
+
+
+def zip_leaves(listing: str) -> list[int]:
+    """Leaf numbers of the page images in a JP2 (or JPEG) zip, from its file listing."""
+    return sorted({int(n) for n in re.findall(r"_(\d{4,})\.(?:jp2|jpg)\b", listing)})
 
 
 def _local(tag: str) -> str:
@@ -277,8 +284,7 @@ class InternetArchive:
             text = gzip.decompress(
                 (await self._item_file(identifier, text_name)).read_bytes()
             ).decode("utf-8")
-            # The hOCR has a page for every scanned leaf, numbered from 0.
-            self._text_leaves[identifier] = list(range(len(index)))
+            self._text_leaves[identifier] = await self._hocr_leaves(identifier, meta, len(index))
             return search_text_pages(text, index)
         xml_name = self.file_named(meta, "Djvu XML")
         if xml_name:
@@ -286,6 +292,28 @@ class InternetArchive:
             self._text_leaves[identifier] = djvu_xml_leaves(data)
             return djvu_xml_pages(data)
         raise ReaderFailed(f"{identifier} has neither a page index nor DjVu XML")
+
+    async def _hocr_leaves(self, identifier: str, meta: dict[str, Any], count: int) -> list[int]:
+        """The leaf of each hOCR page: one page per image in the processed zip, in order.
+
+        Without the zip's listing, or when it does not have one image per
+        page, the leaves are taken to be numbered from 0; a page read from a
+        wrong image is then caught by the readers' agreement with the text.
+        """
+        name = self.file_named(meta, "Single Page Processed JP2 ZIP") or self.file_named(
+            meta, "Single Page Processed JPEG ZIP"
+        )
+        if name:
+            dest = self.item_dir(identifier) / "files" / f"{Path(name).name}.listing.html"
+            try:
+                path = await self._get(f"{BASE}/download/{identifier}/{quote(name)}/", dest)
+            except (DownloadRefused, httpx.HTTPError):
+                path = None
+            if path is not None:
+                leaves = zip_leaves(path.read_text(encoding="utf-8", errors="replace"))
+                if len(leaves) == count:
+                    return leaves
+        return list(range(count))
 
     async def leaves(self, identifier: str) -> list[Leaf]:
         """Leaf, page image and printed page number of each page of the item's text."""

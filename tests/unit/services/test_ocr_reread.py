@@ -22,6 +22,7 @@ from research_engine.adapters.ocr.internet_archive import (
     page_numbers_shown,
     scandata_shown,
     search_text_pages,
+    zip_leaves,
 )
 from research_engine.adapters.ocr.judges import (
     FileJudge,
@@ -106,6 +107,46 @@ def test_leaves_join_text_pages_to_page_images():
     assert [leaf.image for leaf in leaf_map([None, None], None)] == [0, 1]
     assert page_numbers_shown({"pages": [{"leafNum": 3, "pageNumber": "1"}]}) == [(3, "1")]
     assert page_numbers_shown({"pages": [{"pageNumber": "1"}]}) is None
+
+
+async def test_hocr_pages_take_their_leaves_from_the_jp2_zip(tmp_path: Path):
+    listing = (
+        '<a href="//x/view_archive.php?archive=/b/bk_jp2.zip&file=bk_jp2%2Fbk_0001.jp2">bk_jp2/bk_0001.jp2</a>'
+        "<td>bk_jp2/bk_0002.jp2</td><td>bk_jp2/bk_0004.jp2</td>"
+    )
+    assert zip_leaves(listing) == [1, 2, 4]
+    archive = InternetArchive(tmp_path)
+    files = tmp_path / "bk" / "files"
+    files.mkdir(parents=True)
+    meta = {
+        "files": [
+            {"name": "bk_hocr_pageindex.json.gz", "format": "OCR Page Index"},
+            {"name": "bk_hocr_searchtext.txt.gz", "format": "OCR Search Text"},
+            {"name": "bk_jp2.zip", "format": "Single Page Processed JP2 ZIP"},
+            {"name": "bk_page_numbers.json", "format": "Page Numbers JSON"},
+        ]
+    }
+    (tmp_path / "bk" / "metadata.json").write_text(json.dumps(meta))
+    (files / "bk_hocr_searchtext.txt.gz").write_bytes(gzip.compress(b"a\nb\nc\n"))
+    (files / "bk_hocr_pageindex.json.gz").write_bytes(
+        gzip.compress(b"[[0,2,0,0],[2,4,0,0],[4,6,0,0]]")
+    )
+    (files / "bk_jp2.zip.listing.html").write_text(listing)
+    # Leaf 3 was never imaged; leaves 1, 2 and 4 are shown as images 0, 1, 2.
+    (files / "bk_page_numbers.json").write_text(
+        json.dumps({"pages": [{"leafNum": n, "pageNumber": str(n)} for n in (1, 2, 4)]})
+    )
+    await archive.page_texts("bk")
+    assert [(leaf.leaf, leaf.image) for leaf in await archive.leaves("bk")] == [
+        (1, 0),
+        (2, 1),
+        (4, 2),
+    ]
+    # Without the listing (and no download allowed), leaves count from 0.
+    (files / "bk_jp2.zip.listing.html").unlink()
+    fresh = InternetArchive(tmp_path)
+    await fresh.page_texts("bk")
+    assert [leaf.leaf for leaf in await fresh.leaves("bk")] == [0, 1, 2]
 
 
 def test_scandata_and_djvu_name_their_leaves():
