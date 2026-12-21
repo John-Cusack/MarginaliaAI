@@ -88,3 +88,8 @@ async def _replace(old_id: UUID, digest: str, kwargs: dict[str, Any]) -> dict[st
         }
     finally:
         await container.close()
+
+
+from research_engine.cli.reread import reread as _reread_command  # noqa: E402 - registers below
+
+documents_app.command("reread")(_reread_command)
