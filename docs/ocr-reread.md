@@ -72,7 +72,10 @@ To settle exported disputes by hand, look at each crop and write a JSON file
 mapping the dispute id to the option letter or the chosen candidate's text
 (`{"3f2a…": "B"}`, or `{"3f2a…": {"choice": "B", "by": "who"}}`). Every
 decision in `report.json` carries its id, including those a rule or judge
-settled, so those can be overruled the same way. Then run again with
+settled, so those can be overruled the same way. When no reading is right,
+write an empty choice (`{"choice": "", "note": "the page reads 1563"}`): the
+dispute stays `uncertain` with that reason and no later judge is asked.
+Then run again with
 `--adjudications FILE`. Readings are cached by image and reader
 (`--reading-cache`), so the second run reads no page again.
 
