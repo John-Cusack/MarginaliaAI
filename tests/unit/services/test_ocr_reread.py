@@ -273,6 +273,23 @@ async def test_file_judge_applies_only_matching_disputes(tmp_path: Path):
     assert "A: «1»" in question(ctx)
 
 
+def test_adjudications_come_before_every_other_rule(tmp_path: Path):
+    from research_engine.cli.reread import _build_rules
+
+    path = tmp_path / "adjudications.json"
+    path.write_text("{}")
+    options = {
+        "vocabulary": [],
+        "adjudications": path,
+        "vlm": None,
+        "claude": False,
+        "export_disputes": None,
+        "judge_only_chosen": False,
+    }
+    rules, _ = _build_rules(options, "text", None)
+    assert [r.name for r in rules] == ["adjudicator", "majority", "vocabulary"]
+
+
 async def test_an_adjudicator_who_finds_no_reading_right_leaves_it_uncertain(tmp_path: Path):
     base = Reading("library", "cinq pieds 1 pouce")
     # Kraken read nothing here: an empty choice must not pick its empty reading.

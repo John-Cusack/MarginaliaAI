@@ -225,9 +225,11 @@ def _build_rules(
     texts = [text] + [
         p.read_text(encoding="utf-8", errors="replace") for p in options["vocabulary"]
     ]
-    rules: list[Any] = [MajorityRule(), VocabularyRule(vocabulary_from(texts))]
+    rules: list[Any] = []
     if options["adjudications"]:
+        # Whoever wrote them looked at the page: they may overrule a majority.
         rules.append(ChooserRule(FileJudge(options["adjudications"]), structural_too=True))
+    rules += [MajorityRule(), VocabularyRule(vocabulary_from(texts))]
     if options["vlm"]:
         rules.append(
             ChooserRule(
