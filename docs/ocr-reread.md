@@ -33,11 +33,12 @@ agreement between two is not confirmation.
 3. Where all readers agree, the library's text is kept as it is.
 4. Each dispute goes through the rules in order, and every rule may only
    choose among the readers' candidates:
+   - **adjudications** (`--adjudications FILE`): picks made by someone who
+     looked at the page; may settle any dispute, overrule a majority, or
+     leave it uncertain;
    - **majority**: all readers but one agree, and at least three;
    - **vocabulary**: exactly one candidate's words occur three or more times
      in the book (never for numbers);
-   - **adjudications** (`--adjudications FILE`): picks made by someone who
-     looked at the page; may settle any dispute;
    - **vision model** (`--vlm gemma3:4b`, through Ollama): asked twice with
      the options reversed, counted only if it answers the same both times;
      it may break a tie or side with the reading most readers gave, never

@@ -78,9 +78,11 @@ Requires migrations `021_text_assessments` and `022_document_supersession`
   vocabulary (never for numbers), or by a judge — a local vision model
   (`--vlm gemma3:4b`), Claude (`--claude`) or a file of adjudications
   (`--adjudications`) — and every rule may only choose among the readers'
-  candidates. A settled dispute is marked `tie_break`, an unsettled one
-  `uncertain` (storing the reading most readers gave); both keep every
-  candidate and the readers behind it.
+  candidates. A file of adjudications is asked first: it may overrule a
+  majority, or leave a dispute uncertain when no reading is right. A settled
+  dispute is marked `tie_break`, an unsettled one `uncertain` (storing the
+  reading most readers gave); both keep every candidate and the readers
+  behind it.
 - The vision model is asked twice with the options reversed and counts only
   an answer given both times; it may break a tie or side with the reading
   most readers gave, never overrule it, and it is not shown disputes about
