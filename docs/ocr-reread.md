@@ -69,8 +69,10 @@ Without `--replace` nothing is written to the database: the payload, a
 dispute with its box on the page) and the exported disputes go to `--out`.
 
 To settle exported disputes by hand, look at each crop and write a JSON file
-mapping the dispute id to the option letter (`{"3f2a…": "B"}`, or
-`{"3f2a…": {"choice": "B", "by": "who"}}`), then run again with
+mapping the dispute id to the option letter or the chosen candidate's text
+(`{"3f2a…": "B"}`, or `{"3f2a…": {"choice": "B", "by": "who"}}`). Every
+decision in `report.json` carries its id, including those a rule or judge
+settled, so those can be overruled the same way. Then run again with
 `--adjudications FILE`. Readings are cached by image and reader
 (`--reading-cache`), so the second run reads no page again.
 
@@ -79,6 +81,11 @@ the source `.txt`, after copying the original to
 `<data dir>/ocr-reread/originals/`.
 
 Downloads happen only with `--download`, one request at a time, into
-`--cache-dir`. Page images are matched to text pages by scanned leaf
-(`_page_numbers.json`, else `_scandata.xml`): the Archive's images skip
-covers, colour cards and foldouts, so text page N is often image N−1 or less.
+`--cache-dir`. Page images are matched to text pages by scanned leaf: the
+hOCR's pages follow the images in the processed JP2 zip, named by leaf (its
+listing is read, since some zips start at leaf 1 or skip one), and the images
+shown (`_page_numbers.json`, else `_scandata.xml`) skip covers, colour cards
+and foldouts, so text page N is often image N−1 or less. Some items' leaf data
+is still a leaf out; when every image reader reads another page (sharing under
+40% of the library page's words), the images up to three either side are
+tried, and the report gives the shift found as `image_shift`.

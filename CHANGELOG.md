@@ -95,7 +95,10 @@ Requires migrations `021_text_assessments` and `022_document_supersession`
   time, and cached; each reader's reading of each image is cached by image
   hash and reader signature, so re-running (to apply adjudications, say)
   reads nothing twice. Text pages are joined to page images by scanned leaf,
-  as the Archive's images skip covers, colour cards and foldouts.
+  as the Archive's images skip covers, colour cards and foldouts; the leaf
+  of each hOCR page comes from the JP2 zip's listing, and a page whose image
+  readers all read another page is looked for on the images up to three
+  either side.
 
 ## 0.6.3 — 2026-12-17
 
