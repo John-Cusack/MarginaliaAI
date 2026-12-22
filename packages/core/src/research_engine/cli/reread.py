@@ -26,6 +26,8 @@ console = Console(stderr=True)
 
 #: The modules whose documents are plain OCR text that prose windows chunk.
 PLAIN_PARSERS = {"plain_text"}
+#: Chunkers whose passages are windows over plain text, the shape a re-read writes.
+PROSE_CHUNKERS = {"prose_window"}
 
 
 def _offsets_file(path: Path) -> list[tuple[int, int]]:
@@ -302,10 +304,14 @@ async def _reread(document_id: UUID, options: dict[str, Any]) -> dict[str, Any]:
             )
         previous = (doc.metadata or {}).get("ocr_reread")
         if doc.parser not in PLAIN_PARSERS and previous is None:
-            raise typer.BadParameter(
-                f"{document_id} was ingested by {doc.parser}; only plain-text OCR documents "
-                "can be re-read today (their passages are prose windows over the text)."
-            )
+            # A document put in through `documents replace` records the parser
+            # `plugin_direct`; what matters is that its passages are prose windows.
+            chunkers = {p.chunker for p in await container.passages.get_by_document(document_id)}
+            if not chunkers or not chunkers <= PROSE_CHUNKERS:
+                raise typer.BadParameter(
+                    f"{document_id} was ingested by {doc.parser}; only plain-text OCR documents "
+                    "can be re-read today (their passages are prose windows over the text)."
+                )
         text = await container.document_texts.get_text(document_id)
         if text is None:
             raise typer.BadParameter(f"{document_id} has no stored canonical text")
@@ -336,6 +342,20 @@ async def _reread(document_id: UUID, options: dict[str, Any]) -> dict[str, Any]:
             raise typer.BadParameter(
                 "no page chosen, or none of the chosen places is on a located page"
             )
+        # A page an earlier run re-read holds that run's consensus, not the
+        # library's reading: reading it again would compare the readers with
+        # the consensus under the library's name and drop the earlier marks.
+        done_before = {p["page_index"] for p in (previous or {}).get("pages", [])}
+        again = [i for i in wanted if i in done_before]
+        if again:
+            console.print(
+                f"[yellow]re-read before, skipped: {', '.join(f'n{i}' for i in again)}. "
+                "To read them again, put the document back to its original text first "
+                "(`documents replace` with the original --update-source-file kept).[/yellow]"
+            )
+            wanted = [i for i in wanted if i not in done_before]
+            if not wanted:
+                raise typer.BadParameter("every chosen page was re-read before")
 
         readers, versions = await _build_readers(
             options, archive, options["reading_cache"] or base_dir / "readings"

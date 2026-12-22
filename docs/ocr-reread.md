@@ -53,6 +53,16 @@ agreement between two is not confirmation.
 The assessment is written `complete=False`: only the re-read pages were
 compared. A later re-read of other pages carries the earlier marks along.
 
+A page a run has already re-read is skipped, with a note: its text is that
+run's consensus, and reading it again would compare the readers with the
+consensus under the library's name and drop its earlier marks. To read such
+a page again (new adjudications, a new reader), put the document back to its
+original text first: `documents replace` with the original that
+`--update-source-file` kept, then copy that original over the source file.
+The command takes any document whose passages are prose windows, which is
+what such a restored document has (its parser is recorded as
+`plugin_direct`).
+
 ## A run
 
 ```bash

@@ -212,3 +212,54 @@ async def test_reread_corrects_a_height_and_marks_it(
             await conn.execute(sa.select(documents.c.metadata).where(documents.c.id == new_id_))
         ).scalar_one()
     assert meta["ocr_reread"]["identifier"] == ident
+
+    # The page now holds the consensus: reading it again is refused.
+    again = await asyncio.to_thread(
+        CliRunner().invoke,
+        app,
+        ["documents", "reread", str(new_id_), "--quote", "cinq pieds", "--no-tesseract"]
+        + ["--other-scan", f"{ident}b", "--cache-dir", str(cache), "--out", str(out / "again")],
+    )
+    assert again.exit_code != 0
+    assert "re-read before" in again.output and "n1" in again.output
+
+
+async def _ingest_windows(engine: AsyncEngine, corpus: Corpus, chunker: str) -> tuple[UUID, str]:
+    ident = f"testbook{new_id().hex[:10]}"
+    header = f"Mémoires (test)\nSource: Internet Archive, https://archive.org/details/{ident} (uncorrected OCR)\n\n"
+    text = header + "\n\n".join(PAGES) + "\n"
+    drafts = [
+        PassageDraft(
+            position=0,
+            char_start=0,
+            char_end=len(text),
+            text=text,
+            chunker=chunker,
+            chunker_version="1.0",
+        )
+    ]
+    result = await _orchestrator(engine).ingest_drafts(
+        "Mémoires (test)", "generic", drafts, source=f"test://{ident}", full_text=text
+    )
+    return corpus.adopt(UUID(result["document_id"])), ident
+
+
+@pytest.mark.parametrize(("chunker", "accepted"), [("prose_window", True), ("letter", False)])
+async def test_reread_goes_by_the_passages_not_the_parser(
+    engine: AsyncEngine, corpus: Corpus, tmp_path: Path, chunker: str, accepted: bool
+) -> None:
+    # Ingested by a module (as `documents replace` records it), not plain_text.
+    doc_id, ident = await _ingest_windows(engine, corpus, chunker)
+    cache = tmp_path / "ia"
+    _write_item(cache, ident, pages=PAGES)
+    _write_item(cache, f"{ident}b", text="\n".join(PAGES))
+    run = await asyncio.to_thread(
+        CliRunner().invoke,
+        app,
+        ["documents", "reread", str(doc_id), "--quote", "cinq pieds", "--no-tesseract"]
+        + ["--other-scan", f"{ident}b", "--cache-dir", str(cache), "--out", str(tmp_path / "o")],
+    )
+    if accepted:
+        assert run.exit_code == 0, run.output
+    else:
+        assert run.exit_code != 0 and "prose windows" in run.output

@@ -83,6 +83,10 @@ Requires migrations `021_text_assessments` and `022_document_supersession`
   dispute is marked `tie_break`, an unsettled one `uncertain` (storing the
   reading most readers gave); both keep every candidate and the readers
   behind it.
+- A page an earlier run re-read is skipped with a note (its text is that run's
+  consensus, not the library's); the command takes any document whose
+  passages are prose windows, so one put back to its original text through
+  `documents replace` can be re-read afresh.
 - The vision model is asked twice with the options reversed and counts only
   an answer given both times; it may break a tie or side with the reading
   most readers gave, never overrule it, and it is not shown disputes about
