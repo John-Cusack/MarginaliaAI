@@ -338,18 +338,25 @@ class InternetArchive:
         """The printed page number of each page of the item's text."""
         return [leaf.label for leaf in await self.leaves(identifier)]
 
-    async def page_image(self, identifier: str, index: int) -> Path:
-        """The scan of page ``index`` of the item's text (not image ``index``)."""
+    async def image_index(self, identifier: str, index: int) -> int | None:
+        """N of ``page/n<N>.jpg`` for page ``index`` of the item's text."""
         leaves = await self.leaves(identifier)
         if not 0 <= index < len(leaves):
             raise ReaderFailed(f"{identifier} has no text page {index}")
-        image = leaves[index].image
-        if image is None:
-            raise ReaderFailed(
-                f"leaf {leaves[index].leaf} of {identifier} is not among its page images"
-            )
+        return leaves[index].image
+
+    async def image_at(self, identifier: str, image: int) -> Path:
+        """Page image ``page/n<image>.jpg``, cached."""
         dest = self.item_dir(identifier) / "pages" / f"n{image:04d}.jpg"
         return await self._get(f"{BASE}/download/{identifier}/page/n{image}.jpg", dest)
+
+    async def page_image(self, identifier: str, index: int) -> Path:
+        """The scan of page ``index`` of the item's text (not image ``index``)."""
+        image = await self.image_index(identifier, index)
+        if image is None:
+            leaf = (await self.leaves(identifier))[index].leaf
+            raise ReaderFailed(f"leaf {leaf} of {identifier} is not among its page images")
+        return await self.image_at(identifier, image)
 
     async def full_text(self, identifier: str) -> str:
         """The item's whole OCR text: the compressed search text when there is one."""

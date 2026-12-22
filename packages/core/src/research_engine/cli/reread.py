@@ -459,6 +459,7 @@ async def _reread(document_id: UUID, options: dict[str, Any]) -> dict[str, Any]:
                     "label": o.label,
                     "old_span": [o.start, o.end],
                     "image": o.image,
+                    "image_shift": o.image_shift,
                     "readings": o.readings,
                     "failures": o.failures,
                     "skipped": o.skipped,

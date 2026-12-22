@@ -368,6 +368,39 @@ async def test_readers_needing_images_fail_without_one():
     assert "page-image" in outcome.failures and outcome.failures["img"] == "no page image"
 
 
+async def test_a_page_read_from_the_wrong_image_is_found_nearby(tmp_path: Path):
+    images = {n: tmp_path / f"n{n}.jpg" for n in range(6)}
+    for n, path in images.items():
+        path.write_bytes(f"image {n}".encode())
+
+    class Archive:
+        async def page_image(self, identifier, index):
+            return images[2]  # the leaf data says image 2
+
+        async def image_index(self, identifier, index):
+            return 2
+
+        async def image_at(self, identifier, image):
+            return images[image]
+
+    class ImageReader:
+        needs_image = True
+
+        def __init__(self, name):
+            self.name = name
+
+        async def read(self, page):
+            # Image 3 holds the page; every other image holds some other text.
+            return PageText(raw=LONG if page.image == images[3] else OTHER)
+
+    doc = "Titre\n\n" + LONG + "\n"
+    [span] = locate_pages(doc, [LONG])
+    rereader = Rereader(Archive(), [ImageReader("t"), ImageReader("k")], [MajorityRule()])
+    outcome = await rereader.read_page(doc, "book", span, None)
+    assert outcome.image_shift == 1 and outcome.image == str(images[3])
+    assert outcome.failures == {} and outcome.consensus.readers == ["library", "t", "k"]
+
+
 LONG = (
     "L'Empereur passa la revue de la garde dans la cour des Tuileries, puis il monta "
     "à cheval et suivit le quai jusqu'au pont, où l'attendaient les maréchaux et "

@@ -17,7 +17,7 @@ marks on a page being re-read again are replaced by the new ones.
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from difflib import SequenceMatcher
 from typing import TYPE_CHECKING, Any
@@ -47,6 +47,10 @@ BASE_READER = "library"
 MIN_AGREEMENT = 0.4
 #: Pages shorter than this many tokens are too short to judge agreement on.
 AGREEMENT_MIN_TOKENS = 30
+#: When every image reader reads another page, the page images this far
+#: either side of the mapped one are tried, nearest first.
+IMAGE_SEARCH = 3
+OTHER_PAGE = "it seems to read another page"
 
 
 def agreement(base: Reading, other: Reading) -> float:
@@ -72,6 +76,9 @@ class PageOutcome:
     skipped: str | None = None
     #: The page image the image readers read.
     image: str | None = None
+    #: How far that image is from the one the item's leaf data names, when
+    #: the readers found the page on a neighbouring image instead.
+    image_shift: int = 0
     seconds: float = 0.0
 
 
@@ -100,6 +107,67 @@ class Rereader:
         self.readers = list(readers)
         self.rules = list(rules)
         self.min_readers = min_readers
+
+    async def _read_all(
+        self,
+        readers: Sequence[PageReader],
+        request: PageRequest,
+        base: Reading,
+        outcome: PageOutcome,
+    ) -> list[Reading]:
+        """Each reader's reading of the page, failures noted in *outcome*."""
+        others: list[Reading] = []
+        for reader in readers:
+            if reader.needs_image and request.image is None:
+                outcome.failures[reader.name] = "no page image"
+                continue
+            try:
+                text = await reader.read(request)
+            except ReaderFailed as exc:
+                outcome.failures[reader.name] = str(exc)
+                continue
+            outcome.readings[reader.name] = text.raw
+            reading = Reading(reader.name, text.raw, char_boxes=text.char_boxes)
+            share = agreement(base, reading)
+            if len(base.tokens) >= AGREEMENT_MIN_TOKENS and share < MIN_AGREEMENT:
+                outcome.failures[reader.name] = (
+                    f"its text has only {share:.0%} of the library page's words: {OTHER_PAGE}"
+                )
+                continue
+            others.append(reading)
+        return others
+
+    async def _search_image(
+        self,
+        identifier: str,
+        page: int,
+        request: PageRequest,
+        base: Reading,
+        probe: PageReader,
+    ) -> tuple[int, Path] | None:
+        """The nearby page image whose reading agrees with the library page, if any.
+
+        An item's leaf data can be off by a leaf or two; the page's own words
+        say which image it is.
+        """
+        try:
+            mapped = await self.archive.image_index(identifier, page)
+        except Exception:  # noqa: BLE001 - no leaf data, no search
+            return None
+        if mapped is None:
+            return None
+        for distance in range(1, IMAGE_SEARCH + 1):
+            for shift in (-distance, distance):
+                if mapped + shift < 0:
+                    continue
+                try:
+                    image = await self.archive.image_at(identifier, mapped + shift)
+                    text = await probe.read(replace(request, image=image))
+                except Exception:  # noqa: BLE001, S112 - that image is not the page
+                    continue
+                if agreement(base, Reading(probe.name, text.raw)) >= MIN_AGREEMENT:
+                    return shift, image
+        return None
 
     async def prepare(self, document_text: str, identifier: str, spans: Sequence[PageSpan]) -> int:
         """Fetch the pages' images and let batch readers read them all in one run.
@@ -166,26 +234,21 @@ class Rereader:
             span=(span.start, span.end),
         )
         base = Reading(BASE_READER, base_raw)
-        others: list[Reading] = []
-        for reader in self.readers:
-            if reader.needs_image and image is None:
-                outcome.failures[reader.name] = "no page image"
-                continue
-            try:
-                text = await reader.read(request)
-            except ReaderFailed as exc:
-                outcome.failures[reader.name] = str(exc)
-                continue
-            outcome.readings[reader.name] = text.raw
-            reading = Reading(reader.name, text.raw, char_boxes=text.char_boxes)
-            share = agreement(base, reading)
-            if len(base.tokens) >= AGREEMENT_MIN_TOKENS and share < MIN_AGREEMENT:
-                outcome.failures[reader.name] = (
-                    f"its text has only {share:.0%} of the library page's words: "
-                    "it seems to read another page"
-                )
-                continue
-            others.append(reading)
+        others = await self._read_all(self.readers, request, base, outcome)
+        image_readers = [r for r in self.readers if r.needs_image]
+        if (
+            image is not None
+            and image_readers
+            and all(outcome.failures.get(r.name, "").endswith(OTHER_PAGE) for r in image_readers)
+        ):
+            found = await self._search_image(identifier, span.page, request, base, image_readers[0])
+            if found is not None:
+                shift, image = found
+                outcome.image, outcome.image_shift = str(image), shift
+                for r in image_readers:
+                    outcome.failures.pop(r.name, None)
+                request = replace(request, image=image)
+                others += await self._read_all(image_readers, request, base, outcome)
 
         if not others:
             outcome.skipped = "no reader besides the library produced this page"
