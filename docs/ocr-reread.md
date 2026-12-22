@@ -6,7 +6,11 @@ their consensus back through `replace_document`, so citations move with the
 text. Where the readers disagree, the stored text carries a transcription mark
 (`uncertain` or `tie_break`) with every reading and who gave it.
 
-Design: `docs/design/kindle-verified-ocr-architecture.md` §7.2–7.4 and §11.
+Design: `docs/design/kindle-verified-ocr-architecture.md` §7.2–7.4 and §11
+(on the Kindle work-package branches, such as `John-Cusack/wp3-tables`, until
+they reach main): independent readers, one comparison form, text confirmed only
+where all readers agree, tie-breaks that only choose among candidates, and
+marks that keep every candidate and a reason.
 
 ## Readers
 
