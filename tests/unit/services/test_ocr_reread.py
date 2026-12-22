@@ -34,7 +34,13 @@ from research_engine.adapters.ocr.judges import (
 )
 from research_engine.adapters.ocr.tesseract import parse_tsv
 from research_engine.services.ocr.align import Reading, align
-from research_engine.services.ocr.consensus import ChooserRule, MajorityRule, candidates_for, decide
+from research_engine.services.ocr.consensus import (
+    Choice,
+    ChooserRule,
+    MajorityRule,
+    candidates_for,
+    decide,
+)
 from research_engine.services.ocr.pages import PageSpan, locate_pages
 from research_engine.services.ocr.reread import (
     PageOutcome,
@@ -265,6 +271,39 @@ async def test_file_judge_applies_only_matching_disputes(tmp_path: Path):
     path.write_text(json.dumps({dispute_id(ctx): "pieds 7"}))
     assert await FileJudge(path).pick(ctx) is None  # not a candidate: no choice
     assert "A: «1»" in question(ctx)
+
+
+async def test_an_adjudicator_who_finds_no_reading_right_leaves_it_uncertain(tmp_path: Path):
+    base = Reading("library", "cinq pieds 1 pouce")
+    # Kraken read nothing here: an empty choice must not pick its empty reading.
+    alignment = align(
+        base, [Reading("tess", "cinq pieds 4 pouce"), Reading("kraken", "cinq pieds pouce")]
+    )
+    asked = []
+
+    class Later:
+        name = "later"
+
+        async def choose(self, ctx):
+            asked.append(ctx)
+            return Choice(1, "later", "picked")
+
+    ids = []
+
+    class Ids:
+        name = "ids"
+
+        async def choose(self, ctx):
+            ids.append(dispute_id(ctx))
+
+    await decide(alignment, [Ids()], page="book:n3")
+    path = tmp_path / "choices.json"
+    path.write_text(json.dumps({ids[0]: {"choice": "", "by": "Claude", "note": "the page has 3"}}))
+    rules = [ChooserRule(FileJudge(path), structural_too=True), Later()]
+    [decision] = await decide(alignment, rules, page="book:n3")
+    assert decision.kind == "uncertain" and decision.rule == "adjudicator" and not asked
+    assert "no reading is right (the page has 3)" in decision.reason
+    assert decision.candidates[decision.chosen].text == "1"  # the library's reading, kept
 
 
 async def test_export_writes_crop_and_question(tmp_path: Path):

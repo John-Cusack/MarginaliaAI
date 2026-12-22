@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
-from research_engine.services.ocr.consensus import dispute_id
+from research_engine.services.ocr.consensus import LEAVE_UNCERTAIN, dispute_id
 
 if TYPE_CHECKING:
     from research_engine.services.ocr.align import Box
@@ -195,7 +195,9 @@ class FileJudge:
 
     A choice naming text that is not one of the dispute's candidates is
     ignored, as is a dispute that has changed since it was exported (its id
-    covers its candidates).
+    covers its candidates). An empty choice (or ``"leave": true``) says the
+    adjudicator looked and no reading is right: the dispute stays uncertain
+    and no later judge is asked. A ``"note"`` is added to the reason.
     """
 
     def __init__(self, path: Path, *, name: str = "adjudicator") -> None:
@@ -203,9 +205,12 @@ class FileJudge:
         self.choices: dict[str, dict[str, str]] = {}
         for key, value in raw.items():
             entry = value if isinstance(value, dict) else {"choice": value}
+            choice = entry.get("choice")
             self.choices[key] = {
-                "choice": str(entry.get("choice", "")),
+                "choice": "" if choice is None else str(choice),
                 "by": str(entry.get("by", name)),
+                "note": str(entry.get("note") or ""),
+                "leave": "yes" if entry.get("leave") or choice in (None, "") else "",
             }
         self.name = name
 
@@ -213,13 +218,19 @@ class FileJudge:
         entry = self.choices.get(dispute_id(ctx))
         if entry is None:
             return None
+        note = f" ({entry['note']})" if entry["note"] else ""
+        if entry["leave"]:
+            return LEAVE_UNCERTAIN, f"{entry['by']} looked at the page: no reading is right{note}"
         choice = entry["choice"]
         if len(choice) == 1 and choice.upper() in LETTERS:
             index = LETTERS.index(choice.upper())
             if index < len(ctx.candidates):
-                return index, f"{entry['by']} chose option {choice.upper()} looking at the page"
+                return (
+                    index,
+                    f"{entry['by']} chose option {choice.upper()} looking at the page{note}",
+                )
             return None
         for index, candidate in enumerate(ctx.candidates):
             if candidate.text == choice or candidate.key == choice:
-                return index, f"{entry['by']} chose «{choice}» looking at the page"
+                return index, f"{entry['by']} chose «{choice}» looking at the page{note}"
         return None

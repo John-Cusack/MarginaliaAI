@@ -72,11 +72,19 @@ class DisputeContext:
     focus: bool = True
 
 
+#: What a chooser picks to say it looked at the page and no reading is right:
+#: the dispute stays uncertain, and no later rule is asked.
+LEAVE_UNCERTAIN = -1
+
+
 @dataclass(frozen=True)
 class Choice:
     index: int
     rule: str
     reason: str
+    #: False when the rule found no reading right: the dispute is left
+    #: uncertain, with this rule and reason, storing the plurality as before.
+    settles: bool = True
 
 
 class Rule(Protocol):
@@ -226,6 +234,8 @@ class ChooserRule:
         if picked is None:
             return None
         index, reason = picked
+        if index == LEAVE_UNCERTAIN:
+            return Choice(LEAVE_UNCERTAIN, self.name, reason, settles=False)
         if not 0 <= index < len(ctx.candidates):
             return None  # a chooser can only pick, never propose
         most = max(len(c.readers) for c in ctx.candidates)
@@ -346,7 +356,7 @@ async def decide(
             if choice is not None:
                 break
         base_raw = _base_raw(alignment, dispute)
-        if choice is not None:
+        if choice is not None and choice.settles:
             decisions.append(
                 Decision(
                     dispute,
@@ -368,16 +378,21 @@ async def decide(
             i for i, c in enumerate(candidates) if len(c.readers) == len(candidates[best].readers)
         ]
         chosen = 0 if len(tied) > 1 and 0 in tied else best
+        if choice is not None:  # a rule looked and found no reading right
+            rule, reason = choice.rule, choice.reason
+        elif chosen != 0 or len(tied) == 1:
+            rule, reason = "plurality", "no rule decided; stored the reading most readers gave"
+        else:
+            rule = "base"
+            reason = "no rule decided and no reading had more support; kept the library's reading"
         decisions.append(
             Decision(
                 dispute,
                 candidates,
                 chosen,
                 "uncertain",
-                "plurality" if chosen != 0 or len(tied) == 1 else "base",
-                "no rule decided; stored the reading most readers gave"
-                if chosen != 0 or len(tied) == 1
-                else "no rule decided and no reading had more support; kept the library's reading",
+                rule,
+                reason,
                 base_raw,
                 ctx.box,
                 (left, right),
