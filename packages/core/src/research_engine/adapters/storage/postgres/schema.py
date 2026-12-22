@@ -5,6 +5,7 @@ from __future__ import annotations
 import sqlalchemy as sa
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import MetaData
+from sqlalchemy.dialects.postgresql import JSONB
 
 metadata = MetaData(schema="core")
 
@@ -50,11 +51,24 @@ documents = sa.Table(
         sa.ForeignKey("bibliography.editions.id", ondelete="RESTRICT"),
     ),
     sa.Column("metadata", sa.JSON, nullable=False, server_default="{}"),
+    # The document that replaced this one when `replace_document` could not
+    # move every citation across. Superseded documents drop out of default
+    # retrieval and quote discovery but stay readable by id. Migration 022.
+    sa.Column(
+        "superseded_by",
+        sa.Uuid,
+        sa.ForeignKey("core.documents.id", ondelete="SET NULL"),
+    ),
     sa.UniqueConstraint("content_hash", "source"),
+    sa.CheckConstraint(
+        "superseded_by IS NULL OR superseded_by <> id",
+        name="documents_superseded_not_self_ck",
+    ),
 )
 
 sa.Index("documents_type_idx", documents.c.document_type)
 sa.Index("documents_edition_idx", documents.c.edition_id)
+sa.Index("documents_superseded_by_idx", documents.c.superseded_by)
 # NOTE: no GIN index on `metadata`. The column is `json`, not `jsonb`, and
 # Postgres has no default GIN operator class for `json` — declaring one here made
 # `metadata.create_all` fail outright, and migration 001 never created it, so the
@@ -162,6 +176,92 @@ sa.Index(
     document_nodes.c.char_start,
     document_nodes.c.char_end,
 )
+
+# --- Transcription assessments (migration 021) ---
+#
+# How far a document's canonical text can be trusted as a transcription. Kept
+# per document, against the canonical text, rather than on passages: `reindex
+# chunks` rebuilds passages from the text and carries no passage metadata
+# across, so marks stored there would not survive a re-chunk.
+text_assessments = sa.Table(
+    "text_assessments",
+    metadata,
+    sa.Column("id", sa.Uuid, primary_key=True),
+    sa.Column(
+        "document_id", sa.Uuid, sa.ForeignKey("core.documents.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    # SHA-256 of the UTF-8 canonical text the marks address. An assessment
+    # whose digest no longer matches the stored text describes other text.
+    sa.Column("text_digest", sa.LargeBinary, nullable=False),
+    sa.Column("assessor", sa.Text, nullable=False),
+    sa.Column("version", sa.Text, nullable=False),
+    # False means "not assessed", which is not the same as "assessed, no marks".
+    sa.Column("complete", sa.Boolean, nullable=False),
+    sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
+    # One current assessment per document: a re-assessment replaces the row.
+    sa.UniqueConstraint("document_id", name="text_assessments_document_uk"),
+)
+
+uncertain_spans = sa.Table(
+    "uncertain_spans",
+    metadata,
+    sa.Column("id", sa.BigInteger, primary_key=True, autoincrement=True),
+    sa.Column(
+        "assessment_id",
+        sa.Uuid,
+        sa.ForeignKey("core.text_assessments.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    # Half-open canonical offsets. Zero width is a gap with no placeholder.
+    sa.Column("char_start", sa.Integer, nullable=False),
+    sa.Column("char_end", sa.Integer, nullable=False),
+    sa.Column("kind", sa.Text, nullable=False),
+    sa.Column("candidates", JSONB),
+    sa.Column("reason", sa.Text),
+    sa.CheckConstraint(
+        "char_start >= 0 AND char_end >= char_start", name="uncertain_spans_range_ck"
+    ),
+    sa.CheckConstraint(
+        "kind IN ('uncertain','gap','tie_break','figure','table_cell')",
+        name="uncertain_spans_kind_ck",
+    ),
+)
+
+sa.Index(
+    "uncertain_spans_assessment_span_idx",
+    uncertain_spans.c.assessment_id,
+    uncertain_spans.c.char_start,
+    uncertain_spans.c.char_end,
+)
+
+# One row per completed `replace_document`, keyed by what was replaced and the
+# bundle it was replaced from, so a retried call returns the first answer
+# instead of ingesting the bundle twice. `old_id` has no foreign key: the
+# replaced document is usually deleted by the call this row records.
+document_replacements = sa.Table(
+    "document_replacements",
+    metadata,
+    sa.Column("id", sa.Uuid, primary_key=True),
+    sa.Column("old_id", sa.Uuid, nullable=False),
+    sa.Column(
+        "new_id", sa.Uuid, sa.ForeignKey("core.documents.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    sa.Column("bundle_digest", sa.Text, nullable=False),
+    sa.Column("state", sa.Text, nullable=False),
+    sa.Column("report", sa.JSON, nullable=False, server_default="{}"),
+    sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
+    sa.UniqueConstraint(
+        "old_id", "bundle_digest", name="document_replacements_old_bundle_uk"
+    ),
+    sa.CheckConstraint(
+        "state IN ('old_deleted','old_superseded')",
+        name="document_replacements_state_ck",
+    ),
+)
+
+sa.Index("document_replacements_new_idx", document_replacements.c.new_id)
 
 # Every word of a source text that carries a morphological analysis, addressed
 # against the same canonical string the passages are addressed against. This is

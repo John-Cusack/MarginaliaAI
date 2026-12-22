@@ -52,18 +52,25 @@ class PGDocumentRepo:
         row = (await conn.execute(documents.select().where(documents.c.id == doc_id))).first()
         return self._to_domain(row) if row else None
 
-    async def find_by_hash(self, content_hash: bytes, source: str) -> Document | None:
+    async def find_by_hash(
+        self, content_hash: bytes, source: str, *, tx: Transaction | None = None
+    ) -> Document | None:
+        """The document with this content at this source, if any.
+
+        Inside *tx* when given, so a caller writing in an outer transaction
+        sees its own uncommitted documents.
+        """
+        stmt = documents.select().where(
+            sa.and_(
+                documents.c.content_hash == content_hash,
+                documents.c.source == source,
+            )
+        )
+        if tx is not None:
+            row = (await tx.conn.execute(stmt)).first()
+            return self._to_domain(row) if row else None
         async with self._engine.connect() as conn:
-            row = (
-                await conn.execute(
-                    documents.select().where(
-                        sa.and_(
-                            documents.c.content_hash == content_hash,
-                            documents.c.source == source,
-                        )
-                    )
-                )
-            ).first()
+            row = (await conn.execute(stmt)).first()
             return self._to_domain(row) if row else None
 
     async def find_by_edition_id(
@@ -199,5 +206,6 @@ class PGDocumentRepo:
             created_date_end=row.created_date_end,
             created_precision=row.created_precision,
             edition_id=row.edition_id,
+            superseded_by=row.superseded_by,
             metadata=row.metadata or {},
         )

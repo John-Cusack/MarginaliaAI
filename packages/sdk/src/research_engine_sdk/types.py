@@ -137,6 +137,66 @@ class NodeDraft(BaseModel):
         return self
 
 
+class MarkKind(enum.StrEnum):
+    """Why a stretch of canonical text is not certified as read correctly."""
+
+    #: Readers disagreed, or agreed below the confirmation bar.
+    uncertain = "uncertain"
+    #: Ink that was not read at all; the text holds nothing, or a placeholder.
+    gap = "gap"
+    #: Readers split and a rule chose between them.
+    tie_break = "tie_break"
+    #: Text read from inside a figure.
+    figure = "figure"
+    #: Text read from a table cell; stored, never confirmed.
+    table_cell = "table_cell"
+
+
+class UncertainSpanDraft(BaseModel):
+    """One marked stretch of canonical text, in half-open character offsets.
+
+    A zero-width span is allowed and means "something is missing here", which
+    is how a gap with no placeholder text is recorded.
+    """
+
+    char_start: int = Field(ge=0)
+    char_end: int
+    kind: MarkKind
+    #: The competing readings, when there were any. Free-form: a list of
+    #: strings, or of objects naming the reader.
+    candidates: list[Any] | None = None
+    #: Free text, as the assessor wrote it ("table, unverified").
+    reason: str | None = None
+
+    @model_validator(mode="after")
+    def _span_is_well_formed(self) -> UncertainSpanDraft:
+        if self.char_end < self.char_start:
+            raise ValueError(
+                f"char_end ({self.char_end}) precedes char_start ({self.char_start})"
+            )
+        return self
+
+
+class TranscriptionAssessmentDraft(BaseModel):
+    """How far a document's canonical text can be trusted as a transcription.
+
+    Bound to the exact text it describes: core computes the digest of the
+    canonical text when the assessment is written, and an assessment whose
+    digest no longer matches the stored text reads as not assessed.
+
+    ``complete=False`` means "not assessed", which is a different statement
+    from "assessed, and nothing is marked".
+    """
+
+    assessor: str
+    version: str
+    complete: bool = True
+    spans: list[UncertainSpanDraft] = Field(default_factory=list)
+    #: Hex SHA-256 of the UTF-8 canonical text, if the caller wants core to
+    #: refuse an assessment written against some other text.
+    text_digest: str | None = None
+
+
 class PluginContext(BaseModel):
     plugin_id: str
     data_dir: Path

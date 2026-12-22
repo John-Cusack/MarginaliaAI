@@ -169,6 +169,19 @@ def build_candidate_stmt(
     return stmt
 
 
+#: Passages of superseded documents, as a subquery default retrieval excludes.
+#: A replacement that could not move every citation keeps the old document so
+#: the citations still resolve, but search, similarity and quote discovery
+#: should only ever land on the replacement. `NOT IN` over this is planned as a
+#: hashed subplan built once per query from `documents_superseded_by_idx`, so
+#: on a corpus where nothing is superseded it costs one empty index probe.
+SUPERSEDED_PASSAGES_SQL = (
+    "SELECT sp.id FROM core.passages sp "
+    "JOIN core.documents sd ON sd.id = sp.document_id "
+    "WHERE sd.superseded_by IS NOT NULL"
+)
+
+
 def build_keyword_search_sql(configs: list[str]) -> str:
     """One indexed branch per language config, unioned.
 
@@ -194,6 +207,7 @@ def build_keyword_search_sql(configs: list[str]) -> str:
         WHERE pf.lang_config = '{cfg}'::regconfig
           AND pf.ts @@ q{i}.tsq
           AND (:no_filter OR pf.passage_id = ANY(:candidate_ids))
+          AND pf.passage_id NOT IN ({SUPERSEDED_PASSAGES_SQL})
         """
         for i, cfg in enumerate(configs)
     ]
@@ -488,12 +502,13 @@ class PGPassageRepo:
                 )
             # Use pgvector cosine distance
             embedding_str = f"[{','.join(str(x) for x in query_embedding)}]"
-            sql = sa.text("""
+            sql = sa.text(f"""
                 SELECT pe.passage_id,
                        1 - (pe.embedding <=> CAST(:qv AS vector)) AS vec_score
                 FROM core.passage_embeddings pe
                 WHERE pe.model = :model AND pe.model_version = :mv
                   AND (:no_filter OR pe.passage_id = ANY(:candidate_ids))
+                  AND pe.passage_id NOT IN ({SUPERSEDED_PASSAGES_SQL})
                 ORDER BY pe.embedding <=> CAST(:qv AS vector)
                 LIMIT :k
             """)

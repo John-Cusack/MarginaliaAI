@@ -21,6 +21,9 @@ import structlog
 from pydantic import BaseModel, Field
 from uuid_utils import uuid7
 
+from research_engine.domain.assessments import (
+    TranscriptionReport,  # noqa: TC001 - pydantic needs it at runtime
+)
 from research_engine.domain.citations import CitationItemDraft, OccurrenceDraft
 from research_engine.domain.errors import FrozenRevisionError, NotFoundError
 from research_engine.domain.works import Placement
@@ -38,6 +41,23 @@ logger = structlog.get_logger()
 _NARROW_INTENTS = frozenset({Intent.QUOTATION, Intent.TRANSLATION})
 #: Intents warned when they cite a whole passage.
 _REGION_WARN_INTENTS = frozenset({Intent.SUPPORT, Intent.SOURCE, Intent.DEFINITION})
+
+
+def verification_warnings(verified: Any) -> list[str]:
+    """Rule ids a citer forwards from a verification, never changing its tier.
+
+    `AUTH_QUOTE_TRANSCRIPTION_UNCERTAIN` — the cited span touches text the
+    source's OCR marked (uncertain, gap, table cell...).
+    `AUTH_SOURCE_SUPERSEDED` — the span sits in a document a replacement has
+    superseded.
+    """
+    found: list[str] = []
+    transcription = getattr(verified, "transcription", None)
+    if transcription is not None and transcription.overlaps:
+        found.append("AUTH_QUOTE_TRANSCRIPTION_UNCERTAIN")
+    if "SOURCE_SUPERSEDED" in (getattr(verified, "warnings", None) or []):
+        found.append("AUTH_SOURCE_SUPERSEDED")
+    return found
 
 
 class AttachRefused(Exception):
@@ -67,6 +87,11 @@ class CitationAttached(BaseModel):
     marker: str
     item: AttachedItem
     warnings: list[str] = Field(default_factory=list)
+    #: The source's transcription assessment over the cited span, forwarded
+    #: from verification. It never changes `item.verify_status`: the tier says
+    #: the quote matches the stored text, this says how far that text is a
+    #: confirmed reading of the page.
+    transcription: TranscriptionReport | None = None
 
 
 class CitationService:
@@ -158,10 +183,13 @@ class CitationService:
         char_start: int | None = None
         char_end: int | None = None
         warnings: list[str] = []
+        transcription: TranscriptionReport | None = None
         if quote is not None:
             verified = await self._verification.verify(
                 quote, document_id, window=window
             )
+            transcription = verified.transcription
+            warnings.extend(verification_warnings(verified))
             if verified.tier is Tier.NO_CANONICAL_TEXT:
                 raise AttachRefused(
                     "AUTH_SOURCE_UNCHECKABLE",
@@ -276,6 +304,7 @@ class CitationService:
                 edition_key=edition_key,
             ),
             warnings=warnings,
+            transcription=transcription,
         )
 
     async def _inherit_edition(

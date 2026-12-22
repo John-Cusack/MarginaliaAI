@@ -25,6 +25,87 @@
   An unknown key was dropped without a word, so `{"date_range": ...}`, the MCP
   tool's spelling, searched the whole corpus.
 
+### Transcription assessments, supersession and `replace_document`
+
+Requires migrations `021_text_assessments` and `022_document_supersession`
+(`research-engine db upgrade`); the server refuses to start on an older schema.
+
+- A document can carry one transcription assessment: the marks an OCR reader
+  could not confirm (`uncertain`, `gap`, `tie_break`, `figure`, `table_cell`,
+  each with free-text `reason` and optional `candidates`), in canonical
+  character offsets, bound to the SHA-256 of the canonical text. Marks live per
+  document, so they survive `reindex chunks`. `ingest_drafts(assessment=...)`
+  writes it with the document; re-ingesting unchanged text with a new
+  assessment replaces only the assessment.
+- `verify_quote`, `find_passages` (on the hit and, separately, on its
+  `window`) and `get_passage_context` report `transcription: {assessed,
+  status, overlaps}`. `assessed: false` (`not_assessed`, `incomplete`,
+  `stale`) is distinct from "assessed, nothing marked". Tiers are unchanged;
+  `work_cite`, work verification and `claim_upsert` forward overlaps as
+  warnings (`AUTH_QUOTE_TRANSCRIPTION_UNCERTAIN`,
+  `ANCHOR_TRANSCRIPTION_UNCERTAIN`).
+- `research-engine documents replace OLD_ID payload.json` and the SDK's
+  `IngestionClient.replace_document(...)` replace a document with a new
+  transcription in one transaction: cited spans move when their quote and
+  surrounding context place them unambiguously, citers are re-verified at
+  the destination, and the old document is deleted — or kept with
+  `documents.superseded_by` set when a span could not move or a frozen work
+  revision cites it. Retries with the same bundle digest return the first
+  report. A pack may only replace documents of a type it registered.
+- Superseded documents drop out of keyword, vector and similarity search and
+  of corpus-wide quote discovery; `verify_quote`, `get_document` and
+  `get_passage_context` on one by id still work and warn `SOURCE_SUPERSEDED`.
+
+### `documents reread`: several OCR readers, one consensus, every dispute marked
+
+- `research-engine documents reread DOC_ID` re-reads chosen pages of a scanned
+  Internet Archive book with several independent readers and writes their
+  consensus as a `replace_document` payload. Pages are chosen by index
+  (`--page`), by offset in the text (`--at`, `--offsets-file`) or by a quote
+  (`--quote`). With `--replace` the payload replaces the document, so
+  citations move with the text; `--update-source-file` also rewrites the
+  source `.txt`, after copying the original to `ocr-reread/originals/`.
+- Readers: the library's own text, other Internet Archive scans of the same
+  edition (`--other-scan`), Tesseract 5 (`--tessdata-dir`, e.g.
+  `fra.traineddata` from tessdata_best) and Kraken with a historical-print
+  model such as CATMuS-Print (`--kraken`, `--kraken-model`, `--kraken-device
+  cuda:0`). The engines run as programs, not Python dependencies; a missing
+  one is named with how to install it, and the run goes on without it.
+- Readings are compared after NFC, ligature, quote and whitespace
+  normalisation and aligned word by word. Text is kept only where every
+  reader agrees (case and accents count). A dispute is settled by a majority
+  of all readers but one (at least three agreeing), by the book's own
+  vocabulary (never for numbers), or by a judge — a local vision model
+  (`--vlm gemma3:4b`), Claude (`--claude`) or a file of adjudications
+  (`--adjudications`) — and every rule may only choose among the readers'
+  candidates. A file of adjudications is asked first: it may overrule a
+  majority, or leave a dispute uncertain when no reading is right. A settled
+  dispute is marked `tie_break`, an unsettled one `uncertain` (storing the
+  reading most readers gave); both keep every candidate and the readers
+  behind it.
+- A page an earlier run re-read is skipped with a note (its text is that run's
+  consensus, not the library's); the command takes any document whose
+  passages are prose windows, so one put back to its original text through
+  `documents replace` can be re-read afresh.
+- The vision model is asked twice with the options reversed and counts only
+  an answer given both times; it may break a tie or side with the reading
+  most readers gave, never overrule it, and it is not shown disputes about
+  what text is there at all (a reader with nothing, lines read in another
+  order). `--judge-only-chosen` limits the judges and `--export-disputes` to
+  disputes touching the chosen places.
+- The transcription assessment is written `complete=False`: only the re-read
+  pages were compared. Marks from earlier re-reads of other pages are
+  carried to their new offsets. `report.json` gives per-reader character
+  error rates against the consensus, every dispute and what was downloaded.
+- Page images and index files are fetched only with `--download`, one at a
+  time, and cached; each reader's reading of each image is cached by image
+  hash and reader signature, so re-running (to apply adjudications, say)
+  reads nothing twice. Text pages are joined to page images by scanned leaf,
+  as the Archive's images skip covers, colour cards and foldouts; the leaf
+  of each hOCR page comes from the JP2 zip's listing, and a page whose image
+  readers all read another page is looked for on the images up to three
+  either side.
+
 ## 0.6.3 — 2026-12-17
 
 ### The README's install works as written, wherever it is followed
