@@ -273,6 +273,43 @@ async def test_file_judge_applies_only_matching_disputes(tmp_path: Path):
     assert "A: «1»" in question(ctx)
 
 
+async def test_an_adjudication_settles_a_dispute_of_any_length(tmp_path: Path):
+    from research_engine.cli.reread import _build_rules
+
+    long = (
+        "la géographie et explique assez bien l'anglais. .\\ fini sa seconde. "
+        "M. de Guerin de Turiicau (Charlcs-Thomas-Picrre-Antoine), né le 7 juillet 1772."
+    )
+    right = long.replace(".\\ fini", "A fini").replace("Turiicau", "Tarneau")
+    right = right.replace("Charlcs", "Charles").replace("Picrre", "Pierre")
+    alignment = align(Reading("library", long), [Reading("tess", right), Reading("kraken", "")])
+    ids = []
+
+    class Ids:
+        name = "ids"
+
+        async def choose(self, ctx):
+            ids.append(dispute_id(ctx))
+
+    await decide(alignment, [Ids()], page="book:n399")
+    [long_id] = ids
+    path = tmp_path / "adjudications.json"
+    path.write_text(json.dumps({long_id: {"choice": right, "by": "Claude"}}))
+    options = {
+        "vocabulary": [],
+        "adjudications": path,
+        "vlm": None,
+        "claude": False,
+        "export_disputes": None,
+        "judge_only_chosen": False,
+    }
+    rules, _ = _build_rules(options, long, None)
+    [decision] = await decide(alignment, rules, page="book:n399")
+    assert max(len(c.key) for c in decision.candidates) > 80
+    assert decision.rule == "adjudicator" and decision.kind == "tie_break"
+    assert decision.candidates[decision.chosen].text == right
+
+
 def test_adjudications_come_before_every_other_rule(tmp_path: Path):
     from research_engine.cli.reread import _build_rules
 

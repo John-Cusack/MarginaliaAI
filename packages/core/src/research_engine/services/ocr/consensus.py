@@ -198,7 +198,8 @@ class ChooserRule:
 
     Judges that look at the page get only disputes about how a stretch of
     text reads (`structural` ones are left uncertain); a file of
-    adjudications, written by someone who looked, may settle any dispute.
+    adjudications, written by someone who looked, may settle any dispute,
+    however long (`max_chars=None`).
     A judge that may not overrule (a small local model) can break a tie or
     side with the reading most readers gave, never pick one with less
     support: on the Correspondance it chose a lone reader against two and
@@ -209,7 +210,7 @@ class ChooserRule:
         self,
         chooser: Chooser,
         *,
-        max_chars: int = 80,
+        max_chars: int | None = 80,
         structural_too: bool = False,
         may_overrule: bool = True,
         focus_only: bool = False,
@@ -224,7 +225,7 @@ class ChooserRule:
         self.overruled = 0
 
     async def choose(self, ctx: DisputeContext) -> Choice | None:
-        if max(len(c.key) for c in ctx.candidates) > self.max_chars:
+        if self.max_chars is not None and max(len(c.key) for c in ctx.candidates) > self.max_chars:
             return None
         if not self.structural_too and structural(ctx.candidates):
             return None

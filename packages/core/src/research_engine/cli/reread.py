@@ -228,7 +228,9 @@ def _build_rules(
     rules: list[Any] = []
     if options["adjudications"]:
         # Whoever wrote them looked at the page: they may overrule a majority.
-        rules.append(ChooserRule(FileJudge(options["adjudications"]), structural_too=True))
+        rules.append(
+            ChooserRule(FileJudge(options["adjudications"]), structural_too=True, max_chars=None)
+        )
     rules += [MajorityRule(), VocabularyRule(vocabulary_from(texts))]
     if options["vlm"]:
         rules.append(
