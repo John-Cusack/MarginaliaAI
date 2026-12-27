@@ -236,6 +236,40 @@ _CHECKS: list[tuple[str, str, str, str | None, str]] = [
         WHERE f.passage_id IS NULL
         """,
     ),
+    # A wrong page is a wrong citation, and nothing else here would notice: the
+    # span is right, the words are right, and the quote verifies. The boundary
+    # rows and the passages are sorted into one sequence and the last page
+    # carried forward, because looking each passage up in the JSON separately
+    # took longer than two minutes on a library of 453 paged books.
+    (
+        "passage_page_is_its_own",
+        "critical",
+        "Passage names a page it does not start on",
+        "research-engine reindex pages",
+        """
+        WITH paged AS (
+            SELECT id, metadata -> 'pages' AS pages
+            FROM core.documents
+            WHERE json_typeof(metadata -> 'pages') = 'array'
+        ), marks AS (
+            SELECT d.id AS doc, (b ->> 'char_start')::bigint AS pos, 0 AS kind,
+                   b ->> 'page' AS page, NULL::uuid AS passage, NULL::text AS cited
+            FROM paged d, json_array_elements(d.pages) b
+            UNION ALL
+            SELECT p.document_id, p.char_start, 1, NULL, p.id, p.locator ->> 'page'
+            FROM core.passages p
+            JOIN paged d ON d.id = p.document_id
+            WHERE p.char_start IS NOT NULL
+        ), runs AS (
+            SELECT *, count(page) OVER (PARTITION BY doc ORDER BY pos, kind) AS run
+            FROM marks
+        ), placed AS (
+            SELECT *, max(page) OVER (PARTITION BY doc, run) AS actual FROM runs
+        )
+        SELECT passage::text FROM placed
+        WHERE kind = 1 AND actual IS NOT NULL AND cited IS DISTINCT FROM actual
+        """,
+    ),
     (
         "node_sits_inside_its_parent",
         "critical",

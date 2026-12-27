@@ -368,7 +368,9 @@ class ReindexService:
             report.documents_needing_reingest.append(document_id)
             return
 
-        new_drafts = await run_chunking(canonical_text, chunker_id)
+        new_drafts = await run_chunking(
+            canonical_text, chunker_id, await self._page_metadata(document_id)
+        )
         if not new_drafts:
             report.documents_failed[str(document_id)] = "chunker produced no passages"
             return
@@ -449,6 +451,18 @@ class ReindexService:
                 report.documents_reindexed += 1
         except _Rollback:
             pass
+
+    async def _page_metadata(self, document_id: UUID) -> dict[str, Any] | None:
+        """The document's page table, without which a re-chunk forgets its pages."""
+        async with self._engine.connect() as conn:
+            pages = (
+                await conn.execute(
+                    sa.select(documents.c.metadata["pages"]).where(
+                        documents.c.id == document_id
+                    )
+                )
+            ).scalar_one_or_none()
+        return {"pages": pages} if isinstance(pages, list) else None
 
     async def _rebuild_search_artifacts(
         self, tx: Any, document_id: UUID, new_passages: list[Any]

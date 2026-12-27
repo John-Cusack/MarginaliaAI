@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+### A passage and a quotation name the page they are on
+
+- A passage is labelled with its own page. It was given the page its *section*
+  starts on, so everything in a long chapter cited the chapter's first page: in
+  a library of 455 paged documents, 47,549 of 77,018 passages named the wrong
+  page, by up to 361. A passage that turns a page also carries `page_end`.
+- `verify-quote` reports the page the quotation itself is on (`page`, and
+  `page_end` over a page break), which can be later than its passage's.
+- The page table records a page break inside a paragraph. Docling joins such a
+  paragraph into one item, and only the item's first page was kept, so the rest
+  was filed under the page before.
+- `research-engine reindex pages` corrects passages already stored, without
+  re-chunking or embedding; `--from-source` also compares each document with
+  its PDF to find breaks its table is missing. `--dry-run` reports only.
+- `doctor` checks that every passage names the page it starts on.
+- `reindex chunks` keeps page numbers, and `replace_document` compares the page
+  of the quotation rather than of its passage.
+- These are the PDF's page numbers, counted from 1, not the numbers printed on
+  the pages, which differ where a book has front matter.
+
 ### Letters keep their dates from the moment they are ingested
 
 - Ingest dates each section that opens with a date: a letter, a diary entry, a

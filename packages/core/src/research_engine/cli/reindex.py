@@ -406,3 +406,75 @@ def _print_offsets(report) -> None:
         )
     elif report.recovered:
         typer.echo("\nDone.")
+
+
+@reindex_app.command("pages")
+def pages(
+    document_id: list[str] = typer.Option(
+        None, "--document-id", help="Restrict to these documents. Repeatable."
+    ),
+    dry_run: bool = typer.Option(
+        False, "--dry-run", help="Report what would change; write nothing."
+    ),
+    from_source: bool = typer.Option(
+        False,
+        "--from-source",
+        help="Also compare each document with its PDF and add page breaks the "
+        "stored table is missing.",
+    ),
+) -> None:
+    """Correct the page each passage says it is on.
+
+    Passages used to be labelled with the page their section started on, so one
+    from the end of a long chapter cited the chapter's first page. The right
+    page is worked out from the page boundaries stored with each document:
+    nothing is re-chunked or re-embedded, and no text changes.
+
+    Those boundaries can lack a page break inside a paragraph. --from-source
+    finds these by reading the PDF again, where it is still the same file.
+    """
+    ids = [UUID(d) for d in document_id] if document_id else None
+    report = asyncio.run(_repair_pages(ids, dry_run, from_source))
+    _print_pages(report)
+    if report.failures:
+        raise typer.Exit(code=1)
+
+
+async def _repair_pages(document_ids, dry_run, from_source):
+    from research_engine.composition import build_container
+    from research_engine.config import load_settings
+    from research_engine.services.ingestion.page_labels import PageLabelService
+
+    container = await build_container(load_settings())
+    try:
+        service = PageLabelService(container.engine, container.passages)
+        return await service.repair(
+            document_ids, dry_run=dry_run, from_source=from_source
+        )
+    finally:
+        await container.close()
+
+
+def _print_pages(report) -> None:
+    if report.dry_run:
+        typer.echo("DRY RUN — nothing was written.\n")
+    typer.echo(f"Documents with pages:      {report.documents_examined}")
+    typer.echo(f"  corrected:               {report.documents_corrected}")
+    typer.echo(f"Passages examined:         {report.passages_examined}")
+    typer.echo(f"  wrong page corrected:    {report.pages_corrected}")
+    typer.echo(f"  last page added:         {report.ends_added}")
+    if report.sources_read or report.sources_unusable:
+        typer.echo(f"Compared with their PDF:   {report.sources_read}")
+        typer.echo(
+            f"  page breaks corrected:   {report.breaks_corrected} "
+            f"in {report.tables_corrected} document(s)"
+        )
+        typer.echo(f"  no usable PDF:           {report.sources_unusable}")
+    if report.furthest:
+        typer.echo(f"Furthest a label was off:  {report.furthest} pages")
+    if report.failures:
+        typer.echo(f"\nFailed documents: {len(report.failures)}")
+        for doc_id, error in list(report.failures.items())[:10]:
+            typer.echo(f"  {doc_id}: {error}")
+    elif report.documents_corrected and not report.dry_run:
+        typer.echo("\nDone.")

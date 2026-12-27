@@ -58,6 +58,9 @@ async def _verify(text: str, document_id: str | None, json_output: bool) -> None
         if result.location:
             loc = result.location
             console.print(f"\n  {loc.document_title or loc.document_id}")
+            if loc.page is not None:
+                pages = f"pages {loc.page}–{loc.page_end}" if loc.page_end else f"page {loc.page}"
+                console.print(f"  {pages}")
             console.print(f"  characters {loc.char_start}–{loc.char_end}")
             if loc.node is not None:
                 # The citable answer, when the document has structure: one

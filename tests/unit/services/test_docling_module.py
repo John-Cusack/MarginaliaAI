@@ -193,6 +193,38 @@ class TestTextAndStructure:
         for boundary in pages:
             assert 0 <= boundary["char_start"] <= len(text)
 
+    def test_a_paragraph_over_a_page_break_records_where_the_page_turns(self):
+        """Docling joins it into one item with one provenance record per page.
+
+        Reading the first record alone filed the rest under the page before,
+        and a page wholly inside the paragraph was missing from the table.
+        """
+        from research_engine.modules.docling_converter import _text_and_structure
+
+        parts = ["It began on six &_ ran", "across all of seven", "and ended on eight."]
+        item = FakeItem(" ".join(parts), page=6,
+                        markdown="- It began on six &amp;\\_ ran across all of seven "
+                                 "and ended on eight.")
+        for number, before in ((7, parts[0]), (8, " ".join(parts[:2]))):
+            record = FakeProv(number)
+            record.charspan = (len(before) + 1, 0)
+            item.prov.append(record)
+
+        text, _, pages = _text_and_structure(
+            FakeDoc([item, FakeItem("More of page eight.", page=8), FakeItem("Nine.", page=9)])
+        )
+
+        assert [p["page"] for p in pages] == [6, 7, 8, 9]
+        assert [text[p["char_start"] :].split()[0] for p in pages[1:]] == [
+            "across", "and", "Nine.",
+        ]
+
+    def test_an_item_whose_markdown_differs_from_its_text_stays_inside_it(self):
+        from research_engine.modules.docling_converter import _markdown_offset
+
+        assert 0 <= _markdown_offset("abc def ghi", "entirely different", 8) <= 18
+        assert _markdown_offset("", "x", 0) == 0
+
     def test_a_section_carries_the_page_it_starts_on(self):
         _, sections, _ = self._built()
 

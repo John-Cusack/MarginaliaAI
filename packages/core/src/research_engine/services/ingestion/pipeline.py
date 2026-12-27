@@ -12,6 +12,7 @@ from research_engine.services.ingestion.chunking.fixed_window import FixedWindow
 from research_engine.services.ingestion.chunking.prose_window import ProseWindowChunker
 from research_engine.services.ingestion.chunking.structural import StructuralChunker
 from research_engine.services.ingestion.chunking.whole_or_paragraph import WholeOrParagraphChunker
+from research_engine.services.text.pages import cite_own_pages
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -86,7 +87,25 @@ async def run_chunking(
     *,
     parser_id: str | None = None,
 ) -> list[PassageDraft]:
-    """Run a chunker on text and return passage drafts.
+    """Run a chunker on text and return passage drafts, each on its own page.
+
+    Pages are applied here rather than in a chunker because no chunker can get
+    them right alone: the structural one is handed sections, and a section knows
+    only the page it starts on. Here every chunker's output, Python or Rust,
+    passes one place that has both the offsets and the page table.
+    """
+    drafts = await _run_chunker(text, chunker_id, metadata, parser_id=parser_id)
+    return cite_own_pages(drafts, metadata)
+
+
+async def _run_chunker(
+    text: str,
+    chunker_id: str,
+    metadata: dict | None = None,
+    *,
+    parser_id: str | None = None,
+) -> list[PassageDraft]:
+    """Pick the chunker's input and run it.
 
     The structural chunker needs the parser's section decomposition, which
     arrives in ``metadata["sections"]`` as offset ranges into *text*. When a

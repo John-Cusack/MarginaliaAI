@@ -85,6 +85,19 @@ class TestRender:
         )
 
     @pytest.mark.asyncio
+    async def test_a_quote_over_a_page_break_prints_as_a_range(self, tmp_path):
+        entry = ENTRY.format(cid="c1", doc=DOC)
+        assert "page: 64" in entry
+        (tmp_path / "essay.md").write_text(
+            _file(entry.replace("page: 64", "page: 64, page_end: 65")), encoding="utf-8"
+        )
+        renderer = _renderer(tmp_path, {DOC: _doc({"author": "Kittel", "year": "1964"})})
+
+        result = await renderer.render("essay.md")
+
+        assert "vol. II (1964), pp. 64–65. [normalized]" in result["footnotes"][0]["text"]
+
+    @pytest.mark.asyncio
     async def test_missing_author_is_provisional(self, tmp_path):
         (tmp_path / "essay.md").write_text(
             _file(ENTRY.format(cid="c1", doc=DOC)), encoding="utf-8"

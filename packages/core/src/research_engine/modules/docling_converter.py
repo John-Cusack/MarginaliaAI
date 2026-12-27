@@ -234,6 +234,56 @@ def _item_page(item: object) -> int | None:
     return prov[0].page_no if prov else None
 
 
+def _page_starts(item: object, markdown: str) -> list[tuple[int, int]]:
+    """Where in *markdown* each page the item touches begins: ``(offset, page)``.
+
+    Docling joins a paragraph that runs over a page break into one item and
+    keeps a provenance record per page, each with the span of the item's text it
+    covers. Reading only the first record filed the rest of the paragraph, and
+    sometimes a whole page, under the page before.
+    """
+    prov = getattr(item, "prov", None) or []
+    if not prov:
+        return []
+    found = [(0, prov[0].page_no)]
+    text = str(getattr(item, "text", "") or "")
+    for record in prov[1:]:
+        if record.page_no == found[-1][1]:
+            continue
+        span = getattr(record, "charspan", None)
+        if not span:
+            continue
+        found.append((_markdown_offset(text, markdown, span[0]), record.page_no))
+    return found
+
+
+#: How much markup may stand between two characters of an item's text before the
+#: two are taken not to correspond: a table row, or a link's address.
+_MAX_MARKUP = 16
+
+
+def _markdown_offset(text: str, markdown: str, offset: int) -> int:
+    """The place in an item's *markdown* of a character offset in its *text*.
+
+    They differ by what markdown adds: a list marker, an escape before an
+    underscore, ``&amp;``. Walking both together steps over that. Where they do
+    not correspond the offset is scaled, which is out by a few characters
+    rather than by a page.
+    """
+    at = 0
+    for character in text[:offset]:
+        if character.isspace():
+            continue
+        found = markdown.find(character, at, at + _MAX_MARKUP)
+        if found < 0:
+            at = round(offset * len(markdown) / max(len(text), 1))
+            break
+        at = found + 1
+    while at < len(markdown) and markdown[at].isspace():
+        at += 1
+    return min(at, len(markdown))
+
+
 def _starts_past_centre(item: object, doc: object) -> bool:
     """True when an item's left edge sits right of the page midpoint.
 
@@ -280,8 +330,7 @@ def _text_and_structure(doc: object) -> tuple[str, list[dict], list[dict]]:
 
     Returns `(text, sections, pages)`. *pages* is a boundary table rather than a
     per-section field because a section spanning pages 42-45 has no single page;
-    the section's own starting page is carried too, since that is what
-    `StructuralChunker` reads today.
+    the section's own starting page is carried too, for its node.
     """
     parts: list[str] = []
     sections: list[dict] = []
@@ -300,9 +349,10 @@ def _text_and_structure(doc: object) -> tuple[str, list[dict], list[dict]]:
         cursor += len(markdown) + len(_ITEM_SEPARATOR)
 
         page = _item_page(item)
-        if page is not None and page != last_page:
-            pages.append({"char_start": start, "page": page})
-            last_page = page
+        for offset, on_page in _page_starts(item, markdown):
+            if on_page != last_page:
+                pages.append({"char_start": start + offset, "page": on_page})
+                last_page = on_page
 
         label = str(getattr(item, "label", "") or "")
         short_label = label.rsplit(".", 1)[-1]
