@@ -279,10 +279,13 @@ class TestBreakerReset:
     async def test_reset_closes_an_open_rerank_breaker(self):
         client = RemoteReranker(REMOTE, "BAAI/bge-reranker-v2-m3")
         try:
-            client._consecutive_failures = 99  # noqa: SLF001
-            with pytest.raises(RerankUnavailable):
-                client._check_circuit()  # noqa: SLF001
+            client._trip()  # noqa: SLF001
+            # Inside the probe interval: refused without dialling anything.
+            with pytest.raises(RerankUnavailable, match="next check"):
+                await client._check_circuit()  # noqa: SLF001
+            # The waker knows the host is warm, so it skips the wait.
             client.reset_circuit()
-            client._check_circuit()  # noqa: SLF001
+            await client._check_circuit()  # noqa: SLF001 - closed: no probe at all
+            assert client._verified is None  # noqa: SLF001
         finally:
             await client.close()
