@@ -98,3 +98,64 @@ async def test_a_text_chunker_is_not_reported_on(events):
     await run_chunking(TEXT, "prose_window", {"heading_count": 5})
 
     assert not [e for e in events if e["event"].startswith("structural_")]
+
+
+# --- Text before the first heading -----------------------------------------
+#
+# A section table starts at the first heading the parser kept, and the
+# structural chunker cuts only the ranges it is handed. A foreword with no
+# detected heading therefore sat in the stored text and never became a passage.
+
+FOREWORD = "A foreword by a friend, set without a heading the parser kept. " * 12
+CHAPTER = "Chapter One\n\n" + "The first chapter's prose runs on for a while. " * 12
+
+
+def _book() -> tuple[str, list[dict]]:
+    text = FOREWORD + "\n\n" + CHAPTER
+    start = text.index("Chapter One")
+    return text, [{"char_start": start, "char_end": len(text), "heading": "Chapter One", "page": 3}]
+
+
+async def test_text_before_the_first_heading_becomes_passages():
+    text, sections = _book()
+    drafts = await run_chunking(
+        text,
+        "structural",
+        {"sections": sections, "pages": [{"char_start": 0, "page": 1}, {"char_start": 900, "page": 3}]},
+        parser_id="docling",
+    )
+
+    lead = [d for d in drafts if "foreword by a friend" in d.text]
+    assert lead, "the foreword must be searchable"
+    assert drafts[0] is lead[0]
+    assert "heading" not in drafts[0].locator  # nothing in the book names it
+    assert drafts[0].locator.get("page") == 1
+    assert [d.position for d in drafts] == list(range(len(drafts)))
+    for draft in drafts:
+        start, end = draft.char_start, draft.char_end
+        assert text[start:end] == draft.text
+    assert any(d.locator.get("heading") == "Chapter One" for d in drafts)
+
+
+async def test_the_caller_table_is_not_mutated():
+    text, sections = _book()
+    before = [dict(s) for s in sections]
+    await run_chunking(text, "structural", {"sections": sections}, parser_id="docling")
+    assert sections == before
+
+
+async def test_a_table_that_starts_at_zero_is_unchanged():
+    text, sections = _book()
+    start = sections[0]["char_start"]
+    flush = text[start:]
+    table = [{"char_start": 0, "char_end": len(flush), "heading": "Chapter One"}]
+    plain = await run_chunking(flush, "structural", {"sections": table}, parser_id="docling")
+    assert plain[0].locator.get("heading") == "Chapter One"
+
+
+async def test_whitespace_before_the_first_heading_adds_nothing():
+    body = "Chapter One\n\n" + "Prose. " * 40
+    text = "\n\n   \n" + body
+    table = [{"char_start": 6, "char_end": len(text), "heading": "Chapter One"}]
+    drafts = await run_chunking(text, "structural", {"sections": table}, parser_id="docling")
+    assert all(d.locator.get("heading") == "Chapter One" for d in drafts)
