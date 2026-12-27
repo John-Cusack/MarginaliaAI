@@ -22,6 +22,7 @@ from research_engine.domain.nodes import (
     DocumentNodeDraft,
     attach_nodes,
 )
+from research_engine.services.ingestion.nul_characters import NUL, without_nul
 from research_engine.services.ingestion.pipeline import build_document_draft, run_chunking
 from research_engine.services.ingestion.structure import node_tree_for
 from research_engine.services.search.langconfig import pg_config
@@ -602,6 +603,9 @@ class IngestionOrchestrator:
 
             # Parse
             full_text, title, metadata = await module.parse(source_path)
+            # Before chunking, so passage offsets index the text that is stored.
+            full_text, metadata = without_nul(full_text, metadata)
+            title = title.replace(NUL, "") if isinstance(title, str) else title
 
             # Build document draft
             language = self._resolve_language(metadata.get("language"))

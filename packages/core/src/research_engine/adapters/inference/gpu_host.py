@@ -4,7 +4,9 @@ A bulk command (`ingest`, `embeddings backfill`, `reindex chunks`) calls
 `ensure_gpu_host_ready` before it builds its container. If the configured
 inference host's `marginalia-embed` unit is not active, this starts it — over
 `ssh` when the caller is not on that host — and waits for `/health` to report
-`warm=true`. Then the ingest runs. That is the whole bracket.
+`warm=true`. Then the ingest runs. That is the whole bracket. Plugin stores
+run it too, from `IngestionServiceAdapter`, since an MCP tool such as
+`logos.ingest_book` never passes through the CLI.
 
 Deliberately, there is no stop on exit, and no refcount for overlapping
 ingests. The goal allows the GPU to stay up for N minutes after a run, and a

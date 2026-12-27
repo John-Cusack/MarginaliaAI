@@ -12,7 +12,7 @@ Three pieces do that. No manual babysitting.
 
 | Piece | Where | Behaviour |
 |---|---|---|
-| Ensure-started bracket | `adapters/inference/gpu_host.py`, called by `ingest`, `embeddings backfill`, `reindex chunks` | Before touching the database: `systemctl --user is-active marginalia-embed` (over `ssh <host>` when run from the laptop, locally on the server); if down, `start` it and poll `GET /health` until `warm=true` (timeout `RE_EMBED_START_TIMEOUT`, 300 s). Fails fast with one line otherwise. |
+| Ensure-started bracket | `adapters/inference/gpu_host.py`, called by `ingest`, `embeddings backfill`, `reindex chunks`, and every plugin store through the SDK `IngestionClient` (`adapters/ingestion_client.py` — e.g. `logos.ingest_book`) | Before touching the database: `systemctl --user is-active marginalia-embed` (over `ssh <host>` when run from the laptop, locally on the server); if down, `start` it and poll `GET /health` until `warm=true` (timeout `RE_EMBED_START_TIMEOUT`, 300 s). Fails fast with one line otherwise. |
 | Idle self-shutdown | `research-engine embed-server --idle-exit-after 900` | The server exits 0 after 900 s without an embedding or rerank request. `Restart=on-failure` stays stopped: a clean exit is not a failure. `/health` polls do not count as activity, or the bracket's own warm-wait would keep it alive. |
 | Per-batch cache release | `adapters/embedding/server.py` | `torch.cuda.empty_cache()` after every batch, so a long run stops sitting on peak-batch memory while keeping model weights resident. |
 
@@ -56,6 +56,11 @@ systemctl --user stop marginalia-embed.service
 research-engine ingest ~/books/new-book.epub
 research-engine embeddings backfill
 ```
+
+Plugin tools served over MCP wake it the same way: the bracket runs inside
+the ingestion client plugins store through, after the request is validated
+and before anything embeds. It runs in the MCP server process, so that
+process needs the same non-interactive ssh to the host as the CLI.
 
 Verify with `nvidia-smi`: fresh boot shows no Marginalia process; after an
 ingest the server is gone again within 15 minutes.
