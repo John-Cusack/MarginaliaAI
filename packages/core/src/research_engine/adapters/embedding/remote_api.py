@@ -100,9 +100,9 @@ class RemoteEmbeddingClient:
         # checking the circuit second meant a corpus run against a powered-off
         # host paid a connect timeout per batch — the exact cost the breaker
         # exists to avoid.
-        self._check_circuit()
+        await self._check_circuit()
         await self._ensure_verified()
-        self._check_circuit()
+        await self._check_circuit()
 
         payload = EmbedRequest(
             texts=list(texts),
@@ -152,15 +152,42 @@ class RemoteEmbeddingClient:
             )
         return result.embeddings
 
-    def _check_circuit(self) -> None:
-        if self._consecutive_failures >= self._failure_threshold:
+    async def _check_circuit(self) -> None:
+        """Fail fast while the server is down — but never latch.
+
+        A tripped breaker used to be permanent. This check raises before
+        `_ensure_verified` runs, and the counter resets only on a successful
+        batch — which is exactly what the breaker prevents — so a single outage
+        killed the in-process embedder for the life of the process. The GPU host
+        here idle-exits and is woken on demand, so an outage is routine rather
+        than exceptional, and the symptom was misleading: every plugin store
+        (`logos.ingest_book`, `kindle.ingest_book`, the academic-journal workers)
+        reported `embedding_unavailable` while `research-engine ingest` from a
+        fresh CLI embedded the same texts fine.
+
+        So when tripped, dial `/health` once — the cheap probe the handshake
+        already uses, and the one call whose failure is a genuine "the server is
+        not there". An answer means the outage is over and the batch proceeds.
+        """
+        if self._consecutive_failures < self._failure_threshold:
+            return
+        try:
+            await self.health()
+        except Exception as exc:
             raise EmbeddingUnavailable(
                 f"Remote embedding server {self._base_url} failed "
-                f"{self._consecutive_failures} times consecutively; refusing "
-                f"further calls. Fix the server, or set "
+                f"{self._consecutive_failures} times consecutively and its health "
+                f"check still fails ({describe_exception(exc)}); refusing further "
+                f"calls. Fix the server, or set "
                 f"RE_EMBEDDING_PROVIDER=local_bge to embed on this machine, "
                 f"then run `research-engine embeddings backfill`."
-            )
+            ) from exc
+        logger.info(
+            "remote_embedding_recovered",
+            base_url=self._base_url,
+            consecutive_failures=self._consecutive_failures,
+        )
+        self._consecutive_failures = 0
 
     def reset_circuit(self) -> None:
         """Close the breaker and redo the handshake on the next call.

@@ -15,6 +15,7 @@ from research_engine.adapters.event_client import EventServiceAdapter
 from research_engine.adapters.extraction_client import ExtractionServiceAdapter
 from research_engine.adapters.http.httpx_adapter import HttpxAdapter
 from research_engine.adapters.inference import InferenceBackends, build_inference
+from research_engine.adapters.inference.gpu_host import ensure_gpu_host_ready
 from research_engine.adapters.ingestion_client import IngestionServiceAdapter
 from research_engine.adapters.llm.budget_guard import BudgetGuard
 from research_engine.adapters.storage.postgres.engine import build_engine, transaction
@@ -527,7 +528,10 @@ async def build_container(settings: Settings) -> Container:
     )
     document_replacer = DocumentReplacer(engine=sql_engine, orchestrator=ingestion_service)
     ingestion_client = IngestionServiceAdapter(
-        ingestion_service, registry, replacer=document_replacer
+        ingestion_service,
+        registry,
+        ensure_embedder=partial(ensure_gpu_host_ready, settings),
+        replacer=document_replacer,
     )
 
     # Plugin loader

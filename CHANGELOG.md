@@ -45,6 +45,40 @@ foreword set without a detected heading, the opening of a report. The text was
 stored but no passage held it. It now gets a section of its own, with no
 heading. Documents ingested before this keep the passages they have.
 
+### The embedding circuit breaker recovers instead of latching
+
+A tripped breaker was permanent. `_check_circuit` raised before the handshake
+ran, and `_consecutive_failures` reset only on a successful batch — the one
+thing an open breaker prevents — so a single outage killed the embedder inside a
+long-lived process for the rest of that process's life. The GPU host here
+idle-exits by design and is woken on demand, so that outage is routine rather
+than exceptional, and the symptom pointed at the wrong thing: `research-engine
+serve` reported `store_status: embedding_unavailable` for `logos.ingest_book`,
+`kindle.ingest_book` and the academic-journal workers while `research-engine
+ingest` from a fresh CLI embedded the same texts against the same host.
+
+The breaker now half-opens: when it is tripped it dials `/health` once — the
+cheap probe the handshake already uses, and the call whose failure genuinely
+means the server is not there — and resumes the batch if it answers. Failing
+that probe still raises `EmbeddingUnavailable`, so a host that is actually down
+still costs one probe rather than a timeout per batch.
+
+### Plugin ingest tools wake the GPU host too
+
+Stores that plugins make — `logos.ingest_book`, and every other pack that
+writes through the SDK `IngestionClient` — now run the same ensure-started
+bracket as the `ingest` CLI before embedding. A Logos ingest after the embed
+server had idle-exited used to walk the whole book and stop at
+`store_status: embedding_unavailable` with the host up; it now starts the unit
+and stores. A wake that fails surfaces as `EmbeddingUnavailable`, so plugins
+keep their checkpoints exactly as before.
+
+### A PDF with NUL characters in its text can be ingested
+
+Postgres text cannot hold NUL, and some PDFs have one where a glyph has no
+character. Ingest removes them, and moves the page and section offsets to match,
+so passages still start where they should and name the right page.
+
 ### A passage and a quotation name the page they are on
 
 - A passage is labelled with its own page. It was given the page its *section*
@@ -1097,12 +1131,6 @@ now in `tests/integration/test_docling_conversion.py`. That file is also the fir
 test ever to run a real PDF through this path. Converting the whole 1,224-page
 book at the new defaults reproduces what the corpus already holds exactly —
 2,907,621 characters and 1,211 page markers — with no halvings.
-
-
-
-
-
-
 
 ### Docling headings: drop the front matter, rejoin the split ones
 

@@ -268,10 +268,17 @@ class TestBreakerReset:
         try:
             client._consecutive_failures = 99  # noqa: SLF001
             client._verified = True  # noqa: SLF001
+
+            # The breaker half-opens: tripped, it probes /health once, and a host
+            # that does not answer still refuses the call.
+            async def down():
+                raise ConnectionError("no route to host")
+
+            client.health = down
             with pytest.raises(EmbeddingUnavailable, match="consecutively"):
-                client._check_circuit()  # noqa: SLF001
+                await client._check_circuit()  # noqa: SLF001
             client.reset_circuit()
-            client._check_circuit()  # noqa: SLF001
+            await client._check_circuit()  # noqa: SLF001 - closed: no probe at all
             assert client._verified is None  # noqa: SLF001
         finally:
             await client.close()

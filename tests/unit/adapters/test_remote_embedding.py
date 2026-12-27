@@ -233,6 +233,42 @@ async def test_the_circuit_still_opens_for_failures_that_retrying_could_have_fix
         await client.close()
 
 
+async def test_a_tripped_circuit_recovers_once_the_server_answers(server) -> None:
+    """The breaker must not be a latch.
+
+    This check raises before the handshake runs, and the failure count resets
+    only on a successful batch — which is exactly what the breaker prevents. So
+    an outage that ended could never be noticed: the process kept reporting
+    `embedding_unavailable` until it was restarted, while a fresh CLI embedded
+    the same texts against the same host. That host idle-exits and is woken on
+    demand, so recovery is the normal case, not an edge one.
+    """
+    app, backend = server
+
+    async def down(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("connection refused")
+
+    client = client_for(app, failure_threshold=2)
+    try:
+        client._client = httpx.AsyncClient(  # noqa: SLF001
+            transport=httpx.MockTransport(down), base_url="http://test"
+        )
+        client._verified = True  # noqa: SLF001 - exercise the outage, not the handshake
+        for _ in range(2):
+            with pytest.raises(EmbeddingUnavailable):
+                await client.embed_batch(["x"])
+
+        # The server is back — host woken, container restarted, whatever.
+        client._client = httpx.AsyncClient(  # noqa: SLF001
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        )
+        vectors = await client.embed_batch(["alpha"])
+        assert len(vectors) == 1, "a recovered server must serve the batch"
+        assert backend.calls == [["alpha"]]
+    finally:
+        await client.close()
+
+
 async def test_a_success_resets_the_failure_count(server) -> None:
     app, _ = server
     client = client_for(app, failure_threshold=2)
