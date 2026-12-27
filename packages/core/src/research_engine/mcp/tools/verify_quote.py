@@ -25,7 +25,11 @@ TOOL_DESCRIPTION = (
     "`transcription` reports the source's OCR assessment over the matched span: "
     "`assessed` false means nobody vouched for the text; any `overlaps` are "
     "marked readings (uncertain, gap, table cell...) — quote them only with a "
-    "caveat. `warnings` may carry SOURCE_SUPERSEDED: the document was replaced "
+    "caveat. `page` (with `page_end` when it runs over a page break) is the "
+    "page the quotation itself is on: cite that, not the page in `locators`, "
+    "which is where the surrounding passage starts; null means the source "
+    "recorded no pages. "
+    "`warnings` may carry SOURCE_SUPERSEDED: the document was replaced "
     "and is checked here only because it was named. Use it "
     "before citing anything, and to locate a quotation you already have in "
     "notes. Pass document_id when you know the source — it is faster and "
@@ -100,11 +104,14 @@ async def handler(
             "char_start": location.char_start,
             "char_end": location.char_end,
             "source_text": location.source_text,
+            # The quotation's own page. Null when the source recorded none.
+            "page": getattr(location, "page", None),
+            "page_end": getattr(location, "page_end", None),
             "passage_ids": [str(p) for p in location.passage_ids],
             "locators": location.locators,
             # The chunk's range answers "where was this retrieved"; this
-            # answers "what do I cite". Both, because a caller wanting a
-            # page number still needs the locator.
+            # answers "what do I cite". A page number comes from `page` above:
+            # a locator's page is where the chunk starts.
             "node": location.node.model_dump(mode="json") if location.node else None,
             "superseded_by": (
                 str(superseded)

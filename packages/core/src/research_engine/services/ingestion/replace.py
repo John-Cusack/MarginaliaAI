@@ -61,6 +61,7 @@ from research_engine.adapters.storage.postgres.schema import (
     work_revisions,
 )
 from research_engine.domain.errors import NotFoundError, ResearchEngineError
+from research_engine.services.text.pages import PageTable
 from research_engine.services.verification.quote import (
     _normalize_for_matching,
     _normalize_with_map,
@@ -478,6 +479,7 @@ class DocumentReplacer:
         span_ids = [span.id for span in spans]
         frozen = await self._frozen_span_ids(conn, span_ids)
         old_pages = await self._old_pages(conn, old_id, spans)
+        new_table = await self._page_table(conn, new_id)
         new_passages = (
             await conn.execute(
                 sa.select(
@@ -500,6 +502,8 @@ class DocumentReplacer:
         ).first()
 
         def page_at(offset: int) -> str | None:
+            if new_table is not None and (page := new_table.page_at(offset)) is not None:
+                return str(page)
             for row in new_passages:
                 if row.char_start is not None and row.char_start <= offset < row.char_end:
                     return _page(row.locator)
@@ -611,14 +615,25 @@ class DocumentReplacer:
         rows = (await conn.execute(sa.union(cited, linked))).all()
         return {row[0] for row in rows}
 
+    async def _page_table(self, conn: Any, document_id: UUID) -> PageTable | None:
+        metadata = (
+            await conn.execute(
+                sa.select(documents.c.metadata).where(documents.c.id == document_id)
+            )
+        ).scalar_one_or_none()
+        return PageTable.from_metadata(metadata)
+
     async def _old_pages(
         self, conn: Any, old_id: UUID, spans: Sequence[Any]
     ) -> dict[UUID, str]:
-        """The page each old span starts on, where the old passages say.
+        """The page each old span starts on, where the old document says.
 
         Measured at the span's start on both sides, so a quotation running
-        over a page break is compared page-of-start to page-of-start.
+        over a page break is compared page-of-start to page-of-start. The page
+        table is asked first: a passage's label is where the passage starts,
+        which is the wrong page for a span further down it.
         """
+        table = await self._page_table(conn, old_id)
         rows = (
             await conn.execute(
                 sa.select(passages.c.char_start, passages.c.char_end, passages.c.locator)
@@ -628,6 +643,9 @@ class DocumentReplacer:
         ).all()
         found: dict[UUID, str] = {}
         for span in spans:
+            if table is not None and (at := table.page_at(span.char_start)) is not None:
+                found[span.id] = str(at)
+                continue
             for row in rows:
                 if row.char_start <= span.char_start < row.char_end:
                     page = _page(row.locator)

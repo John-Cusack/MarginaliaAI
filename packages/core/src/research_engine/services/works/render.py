@@ -70,6 +70,11 @@ class WorkRenderer:
             text += f", vol. {volume}"
         if year is not None:
             text += f" ({year})"
+        # A passage that turns a page carries both ends; "p. 165, page_end 166"
+        # is not something to print.
+        last_page = locator.pop("page_end", None)
+        if last_page is not None and "page" in locator:
+            text += f", pp. {locator.pop('page')}–{last_page}"
         for key, value in locator.items():
             text += f", {_LOCATOR_WORDS.get(key, key)} {value}"
 

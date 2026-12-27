@@ -43,6 +43,7 @@ from research_engine.services.text.normalize import (
     normalize_for_matching,
     normalize_with_map,
 )
+from research_engine.services.text.pages import PageTable
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -109,6 +110,13 @@ class QuoteLocation(BaseModel):
     #: `normalized` match this is the interesting field: it is the typography the
     #: quotation smoothed over.
     source_text: str
+    #: The page the quotation itself starts on, from the document's page table;
+    #: None when the source recorded no pages. This is the page to cite. A
+    #: passage's locator says where the *passage* starts, which can be the page
+    #: before.
+    page: int | None = None
+    #: The page it ends on, set only when the quotation runs over a page break.
+    page_end: int | None = None
     passage_ids: list[UUID] = Field(default_factory=list)
     #: Locators of the covering passages — page numbers where the ingest
     #: recorded them. Empty when the source carried none. These describe the
@@ -402,6 +410,9 @@ class QuoteVerifier:
         document = await self._documents.get(document_id)
         node = await self._containing_node(document_id, span)
         superseded_by = getattr(document, "superseded_by", None)
+        pages = PageTable.from_metadata(getattr(document, "metadata", None))
+        found = pages.page_range(span.start, span.end) if pages else None
+        page, page_end = found if found is not None else (None, None)
         transcription = (
             await self._transcriptions.report(document_id, span.start, span.end)
             if self._transcriptions is not None
@@ -420,6 +431,8 @@ class QuoteVerifier:
                 char_start=span.start,
                 char_end=span.end,
                 source_text=source_text or "",
+                page=page,
+                page_end=page_end if page_end != page else None,
                 passage_ids=[p.id for p in covering],
                 locators=[p.locator for p in covering if p.locator],
                 node=node,
