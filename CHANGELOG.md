@@ -2,6 +2,34 @@
 
 ## Unreleased
 
+### Search gets reranking back when the GPU host does
+
+The reranker's circuit breaker latched: two failed calls disabled reranking for
+the life of the process. Only the query-path waker could reset it, and that
+waker runs only where the embed unit is local. On the laptop, an MCP `serve`
+that saw the host idle-exit answered every `find_passages` with `degraded:
+["rerank_unavailable"]` until it was restarted, even after an ingest had woken
+the host again. Fused-only ranking is noticeably worse on topical queries: a
+search for Willard's "gospels of sin management" ranked commentary index
+entries above the book.
+
+The breaker now half-opens, but on a schedule rather than per call, because
+reranking sits on the interactive path. Tripping starts a 30 s wait. After it,
+one search probes `/health` with a 3 s timeout. If the host answers, the circuit
+closes and the full handshake runs again on that search, so a server restarted
+with a different model, or without `--rerank-model`, is noticed. If not, the
+next probe waits another interval. The deadline moves before the probe is
+awaited, so concurrent searches never stack probes against a dead host, and
+between probes a search pays nothing for the outage. `reset_circuit()` still
+skips the wait when the waker knows the host is warm.
+
+### Text before the first heading can be searched and quoted
+
+A document chunked by its headings lost everything before the first one: a
+foreword set without a detected heading, the opening of a report. The text was
+stored but no passage held it. It now gets a section of its own, with no
+heading. Documents ingested before this keep the passages they have.
+
 ### A passage and a quotation name the page they are on
 
 - A passage is labelled with its own page. It was given the page its *section*

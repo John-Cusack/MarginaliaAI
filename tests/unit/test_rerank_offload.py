@@ -8,6 +8,7 @@ could still give, and running it locally anyway costs 49 seconds with no warning
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from types import SimpleNamespace
 
@@ -231,3 +232,144 @@ class TestRemoteReranker:
         # Stops dialling once the circuit is open, rather than paying the
         # connect timeout on every single search.
         assert len(calls) <= 2
+
+
+# --- recovery: the breaker half-opens ---------------------------------------
+
+
+class FakeClock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+class FlakyHost:
+    """A GPU host that can be put to sleep and woken, counting what it was sent."""
+
+    def __init__(self, *, rerank_model: str | None = RERANK_MODEL) -> None:
+        self.up = True
+        self.rerank_model = rerank_model
+        self.calls: list[str] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.calls.append(request.url.path)
+        if not self.up:
+            raise httpx.ConnectError("connection refused")
+        if request.url.path == "/health":
+            return httpx.Response(200, json=_health(rerank_model=self.rerank_model))
+        return httpx.Response(200, json={
+            "scores": [0.5], "model_name": RERANK_MODEL, "model_version": "1.0",
+        })
+
+
+async def _search(remote: RemoteReranker) -> list[tuple[uuid.UUID, float]]:
+    return await remote.rerank("q", [uuid.uuid4()], ["x"], k=1)
+
+
+async def _trip_while_down(remote: RemoteReranker, host: FlakyHost) -> None:
+    host.up = False
+    for _ in range(2):
+        with pytest.raises(RerankUnavailable):
+            await _search(remote)
+    host.calls.clear()
+
+
+class TestBreakerRecovery:
+    """A long-lived `serve` must get reranking back when the host does.
+
+    The breaker used to latch, so after one idle-exit the MCP server answered
+    every search `rerank_unavailable` until it was restarted, even with the
+    host back up and serving ingests from the CLI.
+    """
+
+    @pytest.mark.asyncio
+    async def test_reranking_resumes_once_the_host_is_back(self):
+        clock, host = FakeClock(), FlakyHost()
+        remote = _client(host, clock=clock)
+        await _search(remote)  # verified and healthy
+        await _trip_while_down(remote, host)
+
+        host.up = True  # an ingest elsewhere woke it
+        clock.now += 31
+        assert len(await _search(remote)) == 1
+        # Probe, then the full handshake again (a restarted server may serve a
+        # different model), then the rerank itself.
+        assert host.calls == ["/health", "/health", "/rerank"]
+
+    @pytest.mark.asyncio
+    async def test_open_circuit_does_not_dial_until_the_interval_passes(self):
+        """The point of the breaker on an interactive path: no per-search cost."""
+        clock, host = FakeClock(), FlakyHost()
+        remote = _client(host, clock=clock)
+        await _trip_while_down(remote, host)
+
+        for _ in range(5):
+            clock.now += 5
+            with pytest.raises(RerankUnavailable, match="next check"):
+                await _search(remote)
+        assert host.calls == []
+
+    @pytest.mark.asyncio
+    async def test_a_failed_probe_waits_a_full_interval_before_the_next(self):
+        clock, host = FakeClock(), FlakyHost()
+        remote = _client(host, clock=clock)
+        await _trip_while_down(remote, host)
+
+        clock.now += 31
+        with pytest.raises(RerankUnavailable, match="still not answering"):
+            await _search(remote)
+        assert host.calls == ["/health"]
+
+        clock.now += 29
+        with pytest.raises(RerankUnavailable, match="next check"):
+            await _search(remote)
+        assert host.calls == ["/health"]
+
+        clock.now += 2
+        with pytest.raises(RerankUnavailable, match="still not answering"):
+            await _search(remote)
+        assert host.calls == ["/health", "/health"]
+
+    @pytest.mark.asyncio
+    async def test_concurrent_searches_share_one_probe(self):
+        """A dead host must not get one probe per in-flight search."""
+        clock = FakeClock()
+        gate = asyncio.Event()
+        probes = 0
+
+        async def handler(request: httpx.Request) -> httpx.Response:
+            nonlocal probes
+            probes += 1
+            await gate.wait()
+            raise httpx.ConnectError("still down")
+
+        remote = _client(handler, clock=clock)
+        remote._trip()  # noqa: SLF001
+        clock.now += 31
+
+        first = asyncio.create_task(_search(remote))
+        await asyncio.sleep(0)  # let it reach the probe
+        with pytest.raises(RerankUnavailable, match="next check"):
+            await _search(remote)
+        gate.set()
+        with pytest.raises(RerankUnavailable, match="still not answering"):
+            await first
+        assert probes == 1
+
+    @pytest.mark.asyncio
+    async def test_a_server_restarted_without_rerank_is_noticed_and_then_fixed(self):
+        """Recovery re-runs the handshake, so capability changes are seen.
+
+        An embedding-only server under `auto` degrades without latching for
+        good: once someone restarts it with `--rerank-model`, search picks it up.
+        """
+        clock, host = FakeClock(), FlakyHost(rerank_model=None)
+        remote = _client(host, clock=clock, require_capability=False)
+        with pytest.raises(RerankUnavailable, match="--rerank-model"):
+            await _search(remote)
+
+        host.rerank_model = RERANK_MODEL
+        clock.now += 31
+        assert len(await _search(remote)) == 1

@@ -130,9 +130,52 @@ async def _run_chunker(
         passage_metadata = {
             key: value for key, value in (metadata or {}).items() if key != "sections"
         }
+        sections = _with_leading_section(sections, text, metadata or {})
         return await chunker.chunk(sections, passage_metadata, full_text=text)
 
     return await chunker.chunk(text, metadata)
+
+
+def _with_leading_section(sections: list[dict], text: str, metadata: dict) -> list[dict]:
+    """Give the text before the first heading a section of its own.
+
+    The structural chunker cuts only the ranges it is handed, and a section
+    table starts at the first heading a parser kept. Everything before that —
+    a foreword set without a detected heading, an introduction's first page,
+    the opening of a report — sat in the stored text and was never a passage,
+    so it could not be searched or quoted. On 2026-11-28 that was 197 of 446
+    Docling documents, 3.3M characters, including the whole foreword of *The
+    Divine Conspiracy*.
+
+    The new section has no heading: nothing in the document names it, and a
+    passage should not cite a title it was never given. It carries the page it
+    starts on when the parser recorded page boundaries. Only tables with real
+    offsets are extended; a table located by text search has no fixed start.
+    """
+    starts = [section.get("char_start") for section in sections]
+    if not starts or not all(isinstance(start, int) for start in starts):
+        return sections
+    first = min(starts)
+    if first <= 0 or not text[:first].strip():
+        return sections
+    lead: dict = {"char_start": 0, "char_end": first}
+    if (page := _page_at(metadata.get("pages"), 0)) is not None:
+        lead["page"] = page
+    return [lead, *sections]
+
+
+def _page_at(pages: object, offset: int) -> int | None:
+    """The page an offset falls on, from a `[{char_start, page}]` boundary table."""
+    if not isinstance(pages, list):
+        return None
+    found = None
+    for boundary in pages:
+        if not isinstance(boundary, dict):
+            continue
+        start, page = boundary.get("char_start"), boundary.get("page")
+        if isinstance(start, int) and isinstance(page, int) and start <= offset:
+            found = page
+    return found
 
 
 def _report_demotion(metadata: dict, parser_id: str | None) -> None:

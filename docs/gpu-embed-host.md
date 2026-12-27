@@ -78,7 +78,9 @@ reloads the 2.3 GB fallback model while the server is down. Frequent queries
 argue for a longer `--idle-exit-after` (e.g. 3600) so the card stays warm
 between searches; rare queries argue for the 900 s default. The server never
 needs to be manually kept up for queries either way — the next bulk run wakes
-it.
+it. A long-lived `serve` notices on its own once the host is back: while the
+rerank circuit is open, one search every 30 s probes `/health`, and the first
+one that gets an answer gets reranking back. No restart is needed.
 
 **When the server is on the same machine** (a loopback `RE_INFERENCE_BASE_URL`,
 as on the tower), a query that finds it down also starts the unit in the
