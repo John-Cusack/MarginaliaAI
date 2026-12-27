@@ -21,8 +21,12 @@ class FakeIngestionClient:
         language=None,
         full_text=None,
         node_drafts=None,
+        assessment=None,
     ):
         return {"document_id": "doc", "passage_count": len(passage_drafts)}
+
+    async def replace_document(self, old_document_id, **kwargs):
+        return {"document_id": "new", "replaced": str(old_document_id)}
 
     async def find_existing(self, *, source=None, source_pattern=None):
         return []

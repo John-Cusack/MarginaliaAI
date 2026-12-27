@@ -43,8 +43,10 @@ jobs:
         with:
           enable-cache: true
 
-      - name: Build the wheel
-        run: uv build packages/core --wheel -o dist
+      - name: Build the wheels
+        run: |
+          uv build packages/core --wheel -o dist
+          uv build packages/sdk --wheel -o dist/sdk
 
       # Hosted runners switch live scanning off; a person's PC has it on.
       - name: Turn Microsoft Defender's live protection on
@@ -58,7 +60,7 @@ jobs:
 
       - name: Follow the README, models included
         shell: bash
-        run: uv run --no-project --python 3.12 python tools/readme-smoke/smoke.py dist/*.whl --work "$RUNNER_TEMP/smoke" --models
+        run: uv run --no-project --python 3.12 python tools/readme-smoke/smoke.py dist/*.whl --sdk dist/sdk/*.whl --work "$RUNNER_TEMP/smoke" --models
 
       - name: Scan what was installed
         if: runner.os == 'Windows'

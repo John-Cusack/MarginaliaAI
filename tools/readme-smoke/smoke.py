@@ -10,6 +10,11 @@ adds a plugin with the command the engine prints. The unit suite runs against
 the locked dependencies of a checkout; this runs against whatever PyPI serves
 today, on the Python and platform given, which is what a new person gets.
 
+A change here can need an SDK that is not on PyPI yet. ``--sdk`` names the SDK
+wheel built from the same checkout, and it is used only while PyPI does not
+serve that version. Once PyPI does, PyPI's copy is installed, so a change to
+the SDK without a new version number fails here as it would for a new person.
+
 Everything goes under ``--work``, the home directory included. The search
 models are not downloaded, so searches here match keywords. ``--models``
 downloads them, 4.3 GB, and searches by meaning with both.
@@ -28,6 +33,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.request
 from pathlib import Path
 
 WINDOWS = os.name == "nt"
@@ -57,6 +63,14 @@ def check(condition: object, message: str) -> None:
     if not condition:
         raise SystemExit(f"FAILED: {message}")
     print(f"ok: {message}", flush=True)
+
+
+def on_pypi(wheel: Path) -> bool:
+    """Whether PyPI already serves the version this wheel was built as."""
+    name, version = wheel.name.split("-")[:2]
+    url = f"https://pypi.org/pypi/{name.replace('_', '-')}/json"
+    with urllib.request.urlopen(url, timeout=60) as answer:
+        return bool(json.load(answer)["releases"].get(version))
 
 
 def output(*command: str) -> list[str]:
@@ -164,6 +178,7 @@ def main() -> None:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
     parser = argparse.ArgumentParser()
     parser.add_argument("wheel", type=Path)
+    parser.add_argument("--sdk", type=Path, help="the SDK wheel, used until PyPI has its version")
     parser.add_argument("--python", default="3.13")
     parser.add_argument("--work", type=Path, required=True)
     parser.add_argument("--models", action="store_true", help="download and use the real models")
@@ -177,6 +192,11 @@ def main() -> None:
         "UV_TOOL_DIR": str(work / "tools"),
         "UV_TOOL_BIN_DIR": str(work / "bin"),
     }
+    if args.sdk and on_pypi(args.sdk):
+        print(f"{args.sdk.name}: PyPI has this version, so PyPI's copy is used", flush=True)
+    elif args.sdk:
+        print(f"{args.sdk.name}: not on PyPI yet, so this build is used", flush=True)
+        uv_env["UV_FIND_LINKS"] = str(args.sdk.resolve().parent)
     env = {k: v for k, v in uv_env.items() if not k.startswith("RE_")}
     env.update(HOME=str(home), USERPROFILE=str(home), HF_HOME=str(work / "hf"))
     env.update(APPDATA=str(home / "AppData" / "Roaming"))
