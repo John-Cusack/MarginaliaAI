@@ -54,7 +54,7 @@ jobs:
       # pack in this repo at all: it and the SDK change it depends on land in
       # one reviewed commit. That only holds if the pack's tests run here.
       - name: In-tree pack tests
-        run: uv run pytest packages/plugins -q
+        run: uv run pytest packages/plugins packages/sdk/tests -q
 
 # The corpus integration tests are deliberately absent. They run against a
 # populated corpus via `load_settings().db_url` and take ~19 minutes, most of
@@ -149,14 +149,16 @@ jobs:
         with:
           enable-cache: true
 
-      - name: Build the wheel
-        run: uv build packages/core --wheel -o dist
+      - name: Build the wheels
+        run: |
+          uv build packages/core --wheel -o dist
+          uv build packages/sdk --wheel -o dist/sdk
 
       - name: Follow the README
         shell: bash
         env:
           PYTHON_VERSION: ${{ matrix.python }}
-        run: uv run --no-project --python 3.12 python tools/readme-smoke/smoke.py dist/*.whl --python "$PYTHON_VERSION" --work "$RUNNER_TEMP/smoke"
+        run: uv run --no-project --python 3.12 python tools/readme-smoke/smoke.py dist/*.whl --sdk dist/sdk/*.whl --python "$PYTHON_VERSION" --work "$RUNNER_TEMP/smoke"
 
   rust:
     name: rust extension

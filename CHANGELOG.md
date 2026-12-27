@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### A fresh install starts again
+
+Core imports the transcription types from `marginalia-ai-sdk`, but the types
+arrived without a new SDK version, and core still accepted 0.6.1, which does not
+have them. An install of core from this repository got 0.6.1 from PyPI and
+failed on its first command with `cannot import name 'MarkKind'`. Core 0.6.3
+and earlier are not affected.
+
+- `marginalia-ai-sdk 0.6.2` carries `MarkKind`, `UncertainSpanDraft`,
+  `TranscriptionAssessmentDraft` and `IngestionClient.replace_document`. Core
+  requires it. It has to be on PyPI before the next core release.
+- The README install check uses the SDK built from the same checkout, but only
+  until PyPI serves that version. After that, a change to the SDK without a new
+  version number fails the check.
+
 ### Search gets reranking back when the GPU host does
 
 The reranker's circuit breaker latched: two failed calls disabled reranking for
