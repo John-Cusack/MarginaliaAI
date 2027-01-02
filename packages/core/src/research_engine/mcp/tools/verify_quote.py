@@ -25,10 +25,12 @@ TOOL_DESCRIPTION = (
     "`transcription` reports the source's OCR assessment over the matched span: "
     "`assessed` false means nobody vouched for the text; any `overlaps` are "
     "marked readings (uncertain, gap, table cell...) — quote them only with a "
-    "caveat. `page` (with `page_end` when it runs over a page break) is the "
-    "page the quotation itself is on: cite that, not the page in `locators`, "
-    "which is where the surrounding passage starts; null means the source "
-    "recorded no pages. "
+    "caveat. `page_label` (with `page_label_end` when it runs over a page "
+    "break) is the number printed on the quotation's page: cite that. When it "
+    "is null the printed number is not known: `page` is then the position in "
+    "the file, which can differ from it, so say `PDF page`. Do not cite the "
+    "page in `locators`, which is where the surrounding passage starts. Both "
+    "null means the source recorded no pages. "
     "`warnings` may carry SOURCE_SUPERSEDED: the document was replaced "
     "and is checked here only because it was named. Use it "
     "before citing anything, and to locate a quotation you already have in "
@@ -107,6 +109,8 @@ async def handler(
             # The quotation's own page. Null when the source recorded none.
             "page": getattr(location, "page", None),
             "page_end": getattr(location, "page_end", None),
+            "page_label": getattr(location, "page_label", None),
+            "page_label_end": getattr(location, "page_label_end", None),
             "passage_ids": [str(p) for p in location.passage_ids],
             "locators": location.locators,
             # The chunk's range answers "where was this retrieved"; this

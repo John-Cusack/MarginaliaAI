@@ -419,8 +419,8 @@ def pages(
     from_source: bool = typer.Option(
         False,
         "--from-source",
-        help="Also compare each document with its PDF and add page breaks the "
-        "stored table is missing.",
+        help="Also compare each document with its PDF: add page breaks the "
+        "stored table is missing, and the numbers printed on the pages.",
     ),
 ) -> None:
     """Correct the page each passage says it is on.
@@ -431,7 +431,8 @@ def pages(
     nothing is re-chunked or re-embedded, and no text changes.
 
     Those boundaries can lack a page break inside a paragraph. --from-source
-    finds these by reading the PDF again, where it is still the same file.
+    finds these by reading the PDF again, where it is still the same file. It
+    also records the number printed on each page, where enough pages show one.
     """
     ids = [UUID(d) for d in document_id] if document_id else None
     report = asyncio.run(_repair_pages(ids, dry_run, from_source))
@@ -468,6 +469,10 @@ def _print_pages(report) -> None:
         typer.echo(
             f"  page breaks corrected:   {report.breaks_corrected} "
             f"in {report.tables_corrected} document(s)"
+        )
+        typer.echo(
+            f"  printed numbers added:   {report.printed_added} "
+            f"passage(s) in {report.documents_printed} document(s)"
         )
         typer.echo(f"  no usable PDF:           {report.sources_unusable}")
     if report.furthest:

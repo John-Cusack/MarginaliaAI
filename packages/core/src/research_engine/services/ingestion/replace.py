@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import difflib
 import hashlib
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Literal
 from uuid import UUID  # noqa: TC003 - pydantic needs it at runtime
@@ -68,7 +69,7 @@ from research_engine.services.verification.quote import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
     from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -87,9 +88,26 @@ MIN_CONTEXT_SIMILARITY = 0.6
 #: Beyond this many textual occurrences a span's quote is a common phrase and
 #: context scoring is not worth the time; such a span is reported, not moved.
 MAX_CANDIDATES = 2000
-#: Locator keys compared when both the old span's passage and the candidate's
-#: passage carry one. A page label that differs means a different place.
-PAGE_KEYS = ("page", "page_label")
+
+
+@dataclass(frozen=True)
+class PageNames:
+    """What one page is called: its place in the file, and the printed number."""
+
+    page: str | None = None
+    label: str | None = None
+
+    def may_be(self, other: PageNames) -> bool:
+        """Whether this can be the same page of the book as *other*.
+
+        The printed number decides when both have one. A book put back together
+        from two files has every page at another place, and no page renumbered.
+        """
+        if self.label is not None and other.label is not None:
+            return self.label == other.label
+        if self.page is not None and other.page is not None:
+            return self.page == other.page
+        return True
 
 UnplacedReason = Literal[
     "not_found",
@@ -226,8 +244,8 @@ def place_span(
     quoted: str,
     new: FoldedText,
     *,
-    old_page: str | None = None,
-    page_at: Any = None,
+    old_page: PageNames | None = None,
+    page_at: Callable[[int], PageNames | None] | None = None,
 ) -> Placement:
     """Find the one place in *new* that corresponds to the old span.
 
@@ -263,7 +281,7 @@ def place_span(
     for (start, end), tier in candidates.items():
         if old_page is not None and page_at is not None:
             page = page_at(start)
-            if page is not None and page != old_page:
+            if page is not None and not old_page.may_be(page):
                 continue
         score = _context_score(old_text, old_start, old_end, new.raw, start, end)
         if score >= MIN_CONTEXT_SIMILARITY:
@@ -297,12 +315,19 @@ def reverify_quote(
     return None
 
 
-def _page(locator: dict[str, Any] | None) -> str | None:
-    for key in PAGE_KEYS:
-        value = (locator or {}).get(key)
-        if value is not None:
-            return str(value)
-    return None
+def _page(locator: dict[str, Any] | None) -> PageNames | None:
+    page, label = ((locator or {}).get(key) for key in ("page", "page_label"))
+    if page is None and label is None:
+        return None
+    return PageNames(
+        None if page is None else str(page), None if label is None else str(label)
+    )
+
+
+def _page_in(table: PageTable | None, offset: int) -> PageNames | None:
+    if table is None or (page := table.page_at(offset)) is None:
+        return None
+    return PageNames(str(page), table.label_of(page))
 
 
 class DocumentReplacer:
@@ -501,9 +526,9 @@ class DocumentReplacer:
             )
         ).first()
 
-        def page_at(offset: int) -> str | None:
-            if new_table is not None and (page := new_table.page_at(offset)) is not None:
-                return str(page)
+        def page_at(offset: int) -> PageNames | None:
+            if (page := _page_in(new_table, offset)) is not None:
+                return page
             for row in new_passages:
                 if row.char_start is not None and row.char_start <= offset < row.char_end:
                     return _page(row.locator)
@@ -625,7 +650,7 @@ class DocumentReplacer:
 
     async def _old_pages(
         self, conn: Any, old_id: UUID, spans: Sequence[Any]
-    ) -> dict[UUID, str]:
+    ) -> dict[UUID, PageNames]:
         """The page each old span starts on, where the old document says.
 
         Measured at the span's start on both sides, so a quotation running
@@ -641,10 +666,10 @@ class DocumentReplacer:
                 .order_by(passages.c.char_start)
             )
         ).all()
-        found: dict[UUID, str] = {}
+        found: dict[UUID, PageNames] = {}
         for span in spans:
-            if table is not None and (at := table.page_at(span.char_start)) is not None:
-                found[span.id] = str(at)
+            if (at := _page_in(table, span.char_start)) is not None:
+                found[span.id] = at
                 continue
             for row in rows:
                 if row.char_start <= span.char_start < row.char_end:

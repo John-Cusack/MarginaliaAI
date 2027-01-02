@@ -59,7 +59,8 @@ TOOL_SCHEMA: dict[str, Any] = {
         "edition_key": {"type": "string"},
         "locator": {
             "type": "object",
-            "description": "E.g. {page: 214} or {volume: 'II', page: 64}.",
+            "description": "E.g. {page: 214} or {volume: 'II', page: 64}. Use the printed "
+            "number (`page_label`) where verify_quote gives one.",
         },
         "window": {
             "type": "object",

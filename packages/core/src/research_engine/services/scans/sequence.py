@@ -152,6 +152,11 @@ def _anchors(offers: Sequence[Collection[Label]]) -> list[tuple[int, Label]]:
     return found[::-1]
 
 
+def counts(offers: Sequence[Collection[Label]]) -> list[list[tuple[int, Label]]]:
+    """The stretches over which the pages keep count, as (page index, number)."""
+    return _runs(_anchors(offers))
+
+
 def _runs(anchors: Iterable[tuple[int, Label]]) -> list[list[tuple[int, Label]]]:
     runs: list[list[tuple[int, Label]]] = []
     for i, label in anchors:

@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING
 from research_engine.services.text.pages import PageTable
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
 
 _WORD = re.compile(r"[^\W_]+")
 #: Words in a row that identify a place. Shorter runs repeat too often.
@@ -106,7 +106,21 @@ def realign(
             ):
                 at, place = at - 1, place - 1
             _append(result, starts[at], page)
-    return result
+    return with_labels(result, {b["page"]: b["label"] for b in ordered if b.get("label")})
+
+
+def with_labels(pages: Sequence[dict], labels: Mapping[int, str]) -> list[dict]:
+    """*pages* with the printed number of each page that has one in *labels*.
+
+    What the table said before is dropped: *labels* is the whole truth.
+    """
+    table = []
+    for boundary in pages:
+        entry = {key: value for key, value in boundary.items() if key != "label"}
+        if label := labels.get(boundary["page"]):
+            entry["label"] = label
+        table.append(entry)
+    return table
 
 
 def _append(table: list[dict], start: int, page: int) -> None:

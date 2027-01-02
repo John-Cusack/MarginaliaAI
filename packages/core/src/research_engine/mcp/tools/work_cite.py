@@ -61,7 +61,8 @@ TOOL_SCHEMA: dict[str, Any] = {
         },
         "edition_key": {"type": "string"},
         "edition_id": {"type": "string", "format": "uuid"},
-        "locator": {"type": "object", "description": "E.g. {page: 214}."},
+        "locator": {"type": "object", "description": "E.g. {page: 214}. Use the printed "
+            "number (`page_label`) where verify_quote gives one."},
         "prefix": {"type": "string"},
         "suffix": {"type": "string"},
         "placement": {"type": "string", "enum": ["inline", "block_end"]},

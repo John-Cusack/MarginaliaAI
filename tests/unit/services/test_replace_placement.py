@@ -17,6 +17,7 @@ from research_engine.plugins.permissions import (
 from research_engine.plugins.registry import PluginRegistry
 from research_engine.services.ingestion.replace import (
     FoldedText,
+    PageNames,
     ReplacementReport,
     place_span,
     reverify_quote,
@@ -93,13 +94,29 @@ def test_a_page_disagreement_rules_a_candidate_out() -> None:
     old = FILLER_1 + "The toll was a penny. " + FILLER_2
 
     placed = _place(
-        old, "The toll was a penny.", old, old_page="12", page_at=lambda _offset: "13"
+        old, "The toll was a penny.", old, old_page=PageNames("12"), page_at=lambda _: PageNames("13")
     )
 
     assert not placed.placed and placed.reason == "context_mismatch"
     assert _place(
-        old, "The toll was a penny.", old, old_page="12", page_at=lambda _offset: "12"
+        old, "The toll was a penny.", old, old_page=PageNames("12"), page_at=lambda _: PageNames("12")
     ).placed
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "same"),
+    [
+        # Half a book on its own, then the whole one: p. 75 is further on in the file.
+        (PageNames("75", "75"), PageNames("101", "75"), True),
+        (PageNames("75", "75"), PageNames("75", "49"), False),
+        # Only one of the copies knows its printed numbers.
+        (PageNames("75"), PageNames("75", "49"), True),
+        (PageNames("75"), PageNames("101", "75"), False),
+        (PageNames(None, "xii"), PageNames("12"), True),
+    ],
+)
+def test_printed_numbers_decide_where_both_copies_have_them(old, new, same) -> None:
+    assert old.may_be(new) is same
 
 
 def test_citers_reverify_with_their_own_quote() -> None:
