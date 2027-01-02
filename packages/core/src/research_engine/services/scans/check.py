@@ -13,7 +13,7 @@ import hashlib
 import json
 import os
 import re
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from statistics import median
 from typing import TYPE_CHECKING, Protocol
@@ -143,7 +143,9 @@ async def _examine(
     progress: Callable[[int, int], None] | None,
 ) -> list[_Picture]:
     """Measure and read every picture, or take it from the last run."""
-    key = f"{_MEASURES}|{reader.name}|{reader.settings()}"
+    # The names as well: results kept by another version may hold other fields.
+    kept = ",".join(f.name for kind in (Signals, PageReading) for f in fields(kind))
+    key = f"{_MEASURES}|{kept}|{reader.name}|{reader.settings()}"
     try:
         stored = json.loads(cache_file.read_text(encoding="utf-8"))
         cache = stored["pictures"] if stored["key"] == key else {}

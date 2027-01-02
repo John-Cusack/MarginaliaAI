@@ -222,6 +222,17 @@ async def test_a_broken_manifest_is_never_written_over(book, tmp_path) -> None:
     assert path.read_text() == '{"pages": ['
 
 
+async def test_readings_kept_by_another_version_are_done_again(book, tmp_path) -> None:
+    for n in range(1, 4):
+        book.page(str(n))
+    await run(book, tmp_path)
+    cache = manifest_dir(tmp_path / "data", book.folder) / "readings.json"
+    for stale in ('{"key": "1|old", "pictures": {"x": {}}}', "{", "[]"):
+        cache.write_text(stale)
+        assert (await run(book, tmp_path)).pages == ["1–3"]
+    assert book.reads == 12
+
+
 async def test_the_scan_folder_is_only_read(book, tmp_path) -> None:
     for n in range(1, 6):
         book.page(str(n))
