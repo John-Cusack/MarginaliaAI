@@ -318,7 +318,9 @@ def _starts_past_centre(item: object, doc: object) -> bool:
     return bbox.l > width / 2
 
 
-def _text_and_structure(doc: object) -> tuple[str, list[dict], list[dict]]:
+def _text_and_structure(
+    doc: object, *, opens_the_book: bool = True
+) -> tuple[str, list[dict], list[dict]]:
     """Canonical text, its section table, and its page boundaries — in one pass.
 
     Structure used to be recovered by exporting markdown and running a heading
@@ -333,6 +335,9 @@ def _text_and_structure(doc: object) -> tuple[str, list[dict], list[dict]]:
     Returns `(text, sections, pages)`. *pages* is a boundary table rather than a
     per-section field because a section spanning pages 42-45 has no single page;
     the section's own starting page is carried too, for its node.
+
+    *opens_the_book* is False for a page range from further in. Such a range has
+    no front matter, so a list in it is never the contents page.
     """
     parts: list[str] = []
     sections: list[dict] = []
@@ -340,6 +345,7 @@ def _text_and_structure(doc: object) -> tuple[str, list[dict], list[dict]]:
     cursor = 0
     last_page: int | None = None
     first_index_at: int | None = None
+    first_index_page: int | None = None
 
     for item, _depth in doc.iterate_items():  # type: ignore[attr-defined]
         markdown = _item_markdown(item, doc)
@@ -360,6 +366,7 @@ def _text_and_structure(doc: object) -> tuple[str, list[dict], list[dict]]:
         short_label = label.rsplit(".", 1)[-1]
         if short_label == _INDEX_LABEL and first_index_at is None:
             first_index_at = start
+            first_index_page = page
         if short_label in _HEADING_LABELS and not _starts_past_centre(item, doc):
             sections.append(
                 {
@@ -376,7 +383,8 @@ def _text_and_structure(doc: object) -> tuple[str, list[dict], list[dict]]:
 
     text = _ITEM_SEPARATOR.join(parts)
     sections = _merge_adjacent_headings(sections, text)
-    sections = _drop_front_matter(sections, first_index_at)
+    if opens_the_book and not _is_back_matter(first_index_page, pages):
+        sections = _drop_front_matter(sections, first_index_at)
     for index, section in enumerate(sections):
         following = sections[index + 1]["char_start"] if index + 1 < len(sections) else len(text)
         section["char_end"] = max(section["char_end"], following)
@@ -402,6 +410,19 @@ def _merge_adjacent_headings(sections: list[dict], text: str) -> list[dict]:
             continue
         merged.append(section)
     return merged
+
+
+def _is_back_matter(index_page: int | None, pages: list[dict]) -> bool:
+    """True when the first listing found sits in the second half of the pages.
+
+    Docling gives an index at the back of a book the same label as a contents
+    page at the front. Cutting at the back one would discard every heading in
+    the book.
+    """
+    if index_page is None or not pages:
+        return False
+    first, last = pages[0]["page"], pages[-1]["page"]
+    return last > first and index_page > (first + last) / 2
 
 
 def _drop_front_matter(sections: list[dict], first_index_at: int | None) -> list[dict]:
@@ -460,7 +481,12 @@ def _convert_page_range(
     # undone by being tidier afterwards. `_WORKER_MEMORY_MB` covers that.
     converter = _get_converter(ocr=ocr, device=device)
     result = converter.convert(source_path_str, page_range=(start, end))
-    text, sections, pages = _text_and_structure(result.document)
+    # Only the range that starts the book can hold front matter. Without this, a
+    # Scripture index in the last range passed for a contents page and took the
+    # headings of the final chapter with it.
+    text, sections, pages = _text_and_structure(
+        result.document, opens_the_book=start == 1
+    )
     # kB on Linux, bytes on macOS. Only Linux is supported here (the memory
     # probe reads /proc/meminfo), so kB it is.
     peak_mb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
