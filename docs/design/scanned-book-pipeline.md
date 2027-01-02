@@ -1,6 +1,7 @@
 # Scanned books: from a book on the desk to a quote you can cite
 
-**Status:** plan, 2027-01-01. Nothing here is built yet.
+**Status:** plan, 2027-01-01. Phase A, the scan check, is built
+([`docs/scan-check.md`](../scan-check.md)); the rest is not.
 **Question:** how should MarginaliaAI take in a book scanned at home (first
 scanner: a CZUR ET24 Pro) so that every quotation has the right words and the
 right printed page number, without hand-made scripts for each book?
@@ -78,14 +79,13 @@ concerns already. The scan steps need `documents reread` and `replace_document`
 internals that plugins cannot import. If a second scanner brand arrives with
 real code of its own, its adapter can move out.
 
-**Relation to the other OCR designs.**
-[`kindle-verified-ocr-architecture.md`](kindle-verified-ocr-architecture.md)
-specifies a GPU service with three readers and a per-book release gate for 15–20
-thousand Kindle screens; its code is on `John-Cusack/wp3-tables`, 110 commits
-not on main. This plan does not depend on it or duplicate it: CZUR's reader gets
-through a 200-page book in under a minute on the laptop. Both store doubt the
-same way, as a core transcription assessment. If that branch lands, its readers
-can be added behind the same `PageReader` protocol.
+**Relation to the other OCR work.** The verified-OCR design that
+[`docs/ocr-reread.md`](../ocr-reread.md) refers to specifies a GPU service with
+three readers and a release gate per book. It is not on main. This plan does not
+depend on it or duplicate it: CZUR's reader gets through a 200-page book in under
+a minute on the laptop. Both store doubt the same way, as a core transcription
+assessment. If that work lands, its readers can be added behind the same
+`PageReader` protocol.
 
 ## 4. How it fits together
 
@@ -171,6 +171,24 @@ earlier one was flagged; otherwise both are shown and the operator chooses.
 xii–xiii and the four cut spreads under "Rescan", with no more than five false
 "Rescan" entries, in under two minutes. On *The Early Church on Killing* it
 gives no false missing page. Then it is used live on a third book.
+
+**Built 2027-01-01.** Both conditions hold, with no false "Rescan" entry on
+either book. What came out differently from the plan above:
+
+- Counting the *lines* of text that run off one side settles cut pages almost by
+  itself: three or more on one page of every cut spread, and on no good page.
+  Letters at the edge count only together with a tilt.
+- Glare is not checked. Neither book has an example, so a limit could not be
+  tested.
+- A finger is reported only when it covers a good part of the text. A fingertip
+  on a few words is missed: real thumbs resting at the margin look much the same.
+- A page on which nothing could be read is listed as "fine if blank", because a
+  badly blurred page looks empty.
+- The first book's skipped spreads, added at the end of its folder, turned out to
+  be a second answer key: without them the check names all four.
+- It needs Tesseract. CZUR's own reader is not used for this step.
+
+Still to do: use it live on a third book.
 
 ## 6. Piece 2: printed page numbers
 

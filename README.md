@@ -494,7 +494,8 @@ packages/plugins/   # First-party plugin distributions in this workspace
 | [docs/corpus-setup.md](docs/corpus-setup.md) | Ordered sequence for populating the Bible corpus |
 | [docs/gpu-embed-host.md](docs/gpu-embed-host.md) | GPU embed server lifecycle: on-demand start, idle shutdown, queries while down |
 | [docs/ocr-reread.md](docs/ocr-reread.md) | Re-reading scanned pages with several OCR readers and storing their consensus |
-| [docs/design/scanned-book-pipeline.md](docs/design/scanned-book-pipeline.md) | Plan: home-scanned books, from scan check to citable printed page numbers (not built yet) |
+| [docs/design/scanned-book-pipeline.md](docs/design/scanned-book-pipeline.md) | Plan: home-scanned books, from scan check (built) to citable printed page numbers |
+| [docs/scan-check.md](docs/scan-check.md) | Checking a home-scanned book for missing and spoilt pages before it is put away |
 | [docs/reference-instance.md](docs/reference-instance.md) | Running a read-only `RE_MCP_PROFILE=reference` instance over ssh-stdio |
 | [docs/pypi-readiness.md](docs/pypi-readiness.md) | PyPI readiness assessment, blockers, and release checklist |
 | [docs/design/pypi-plugin-distribution-architecture.md](docs/design/pypi-plugin-distribution-architecture.md) | Proposed PyPI distribution, SDK, and plugin architecture |

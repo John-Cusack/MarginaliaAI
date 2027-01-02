@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### `scan check` finds the pages to scan again
+
+`research-engine scan check [FOLDER]` reads a folder of page pictures and lists
+the pages that are missing, cut off at the side or unreadable, while the book is
+still on the desk. Rescans go into the same folder; run again, it puts them in
+place of the spoilt pages. Without a folder it takes the CZUR app's newest one.
+The pictures are only read. What it learns is kept in
+`<data dir>/scans/<book>/book.json`, where the later steps of
+`docs/design/scanned-book-pipeline.md` will find it.
+
+It needs Tesseract and the new `scan` extra (`pip install "marginalia-ai[scan]"`,
+also part of `full`). See `docs/scan-check.md`.
+
 ### A fresh install starts again
 
 Core imports the transcription types from `marginalia-ai-sdk`, but the types
