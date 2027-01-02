@@ -379,6 +379,75 @@ class TestHeadingRepair:
 
         assert [s["heading"] for s in sections] == ["APPENDICES", "Chapter One"]
 
+    BACK_OF_A_BOOK = (
+        ("CHAPTER 12", "section_header", 358),
+        ("Prose of the last chapter.", "text", 359),
+        ("LIBERALISM AND CONSERVATISM", "section_header", 359),
+        ("More prose.", "text", 360),
+        ("SCRIPTURE INDEX", "section_header", 395),
+        ("Genesis 1:1 .... 59", "document_index", 395),
+    )
+
+    def _back_of_a_book(self, before=()):
+        return [
+            FakeItem(
+                text,
+                label=label,
+                page=page,
+                markdown=f"## {text}" if label == "section_header" else text,
+            )
+            for text, label, page in (*before, *self.BACK_OF_A_BOOK)
+        ]
+
+    def test_an_index_in_a_later_page_range_is_not_a_contents_page(self):
+        """A long book is converted in ranges, and only the first has front
+        matter. The last one lost its whole final chapter's headings to the
+        Scripture index behind it."""
+        from research_engine.modules.docling_converter import _text_and_structure
+
+        _, sections, _ = _text_and_structure(
+            FakeDoc(self._back_of_a_book()), opens_the_book=False
+        )
+
+        assert [s["heading"] for s in sections] == [
+            "CHAPTER 12",
+            "LIBERALISM AND CONSERVATISM",
+            "SCRIPTURE INDEX",
+        ]
+
+    def test_an_index_at_the_back_of_a_whole_book_is_not_a_contents_page(self):
+        """Converted in one pass, with no contents page Docling recognised."""
+        items = self._back_of_a_book(
+            before=(("CHAPTER 1", "section_header", 1), ("Prose.", "text", 1))
+        )
+
+        _, sections, _ = self._built(items)
+
+        assert [s["heading"] for s in sections] == [
+            "CHAPTER 1",
+            "CHAPTER 12",
+            "LIBERALISM AND CONSERVATISM",
+            "SCRIPTURE INDEX",
+        ]
+
+    def test_only_the_first_page_range_is_taken_to_open_the_book(self, monkeypatch):
+        from research_engine.modules import docling_converter as dc
+
+        seen = []
+        result = type("Result", (), {"document": object()})
+        converter = type("Converter", (), {"convert": lambda self, *a, **k: result})
+        monkeypatch.setattr(dc, "_get_converter", lambda **k: converter())
+        monkeypatch.setattr(
+            dc,
+            "_text_and_structure",
+            lambda doc, *, opens_the_book: seen.append(opens_the_book) or ("", [], []),
+        )
+
+        dc._convert_page_range("book.pdf", 1, 50, ocr=False)
+        dc._convert_page_range("book.pdf", 351, 400, ocr=False)
+
+        assert seen == [True, False]
+
 
 class FakeBBox:
     def __init__(self, left: float, right: float) -> None:
