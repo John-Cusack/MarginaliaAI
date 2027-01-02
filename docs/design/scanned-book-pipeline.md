@@ -80,12 +80,12 @@ real code of its own, its adapter can move out.
 
 **Relation to the other OCR designs.**
 [`kindle-verified-ocr-architecture.md`](kindle-verified-ocr-architecture.md)
-specifies a GPU service with three readers and a per-book release gate for
-15–20 thousand Kindle screens; its code is on `John-Cusack/wp3-tables`, 110
-commits not on main. This plan does not depend on it or duplicate it: CZUR's
-reader gets through a 200-page book in under a minute on the laptop. Both store doubt the same way, as
-a core transcription assessment. If that branch lands, its readers can be added
-behind the same `PageReader` protocol.
+specifies a GPU service with three readers and a per-book release gate for 15–20
+thousand Kindle screens; its code is on `John-Cusack/wp3-tables`, 110 commits
+not on main. This plan does not depend on it or duplicate it: CZUR's reader gets
+through a 200-page book in under a minute on the laptop. Both store doubt the
+same way, as a core transcription assessment. If that branch lands, its readers
+can be added behind the same `PageReader` protocol.
 
 ## 4. How it fits together
 
@@ -222,8 +222,9 @@ operator decides.
 to a place whose page number differs, and it compares PDF positions (the page
 table, then `page` before `page_label` on passages). When a split book becomes
 one PDF, printed p. 75 moves from position 75 to 101, so a correct move would be
-refused. The comparison must use `page_label` when both sides have it. It must also treat an old split file's
-`page` as its label when the operator says the file was split that way.
+refused. The comparison must use `page_label` when both sides have it. It must
+also treat an old split file's `page` as its label when the operator says the
+file was split that way.
 
 **Done when:** a single PDF of *The Peaceable Kingdom*, front matter included,
 cites p. xv and p. 75 correctly; on a hand-checked sample of 30 library PDFs no
@@ -251,8 +252,8 @@ the dictionary or the rest of the book knows.
 
 **Done when:** both test books rebuild from their original folders with no
 manual step, each as one PDF; printed numbers are found on at least as many
-pages as in the hand-built *Peaceable Kingdom* files (174 of 179 and 18 of 26); the three words on
-p. xii are either kept or reported.
+pages as in the hand-built *Peaceable Kingdom* files (174 of 179 and 18 of 26);
+the three words on p. xii are either kept or reported.
 
 ## 8. Piece 4: second reading
 
