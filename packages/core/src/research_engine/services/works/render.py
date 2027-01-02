@@ -65,6 +65,14 @@ class WorkRenderer:
         if entry.edition:
             text += f", {entry.edition}"
         locator = dict(entry.locator or {})
+        # A passage's own locator has both numbers: the reader has the book, not
+        # the file, so the printed one is shown.
+        label, last_label = locator.pop("page_label", None), locator.pop("page_label_end", None)
+        if label is not None:
+            locator.pop("page_end", None)
+            locator["page"] = label
+            if last_label is not None:
+                locator["page_end"] = last_label
         volume = locator.pop("volume", None)
         if volume is not None:
             text += f", vol. {volume}"

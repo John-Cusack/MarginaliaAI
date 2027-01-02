@@ -111,12 +111,17 @@ class QuoteLocation(BaseModel):
     #: quotation smoothed over.
     source_text: str
     #: The page the quotation itself starts on, from the document's page table;
-    #: None when the source recorded no pages. This is the page to cite. A
+    #: None when the source recorded no pages. It counts the pages of the
+    #: file; `page_label` is the number printed on the page. A
     #: passage's locator says where the *passage* starts, which can be the page
     #: before.
     page: int | None = None
     #: The page it ends on, set only when the quotation runs over a page break.
     page_end: int | None = None
+    #: The same pages as the book prints them ("66", "xii"). Where it is known
+    #: this is the page to cite, and `page` only says where to look in the file.
+    page_label: str | None = None
+    page_label_end: str | None = None
     passage_ids: list[UUID] = Field(default_factory=list)
     #: Locators of the covering passages — page numbers where the ingest
     #: recorded them. Empty when the source carried none. These describe the
@@ -413,6 +418,7 @@ class QuoteVerifier:
         pages = PageTable.from_metadata(getattr(document, "metadata", None))
         found = pages.page_range(span.start, span.end) if pages else None
         page, page_end = found if found is not None else (None, None)
+        page_end = page_end if page_end != page else None
         transcription = (
             await self._transcriptions.report(document_id, span.start, span.end)
             if self._transcriptions is not None
@@ -432,7 +438,9 @@ class QuoteVerifier:
                 char_end=span.end,
                 source_text=source_text or "",
                 page=page,
-                page_end=page_end if page_end != page else None,
+                page_end=page_end,
+                page_label=pages.label_of(page) if pages else None,
+                page_label_end=pages.label_of(page_end) if pages else None,
                 passage_ids=[p.id for p in covering],
                 locators=[p.locator for p in covering if p.locator],
                 node=node,

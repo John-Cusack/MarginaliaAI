@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from research_engine.services.ingestion.page_tables import realign
+from research_engine.services.ingestion.page_tables import realign, with_labels
 from research_engine.services.ingestion.pipeline import run_chunking
 from research_engine.services.text.pages import PageTable, cite_own_pages
 from research_engine.services.verification import QuoteVerifier
@@ -144,8 +144,11 @@ class TestPageTable:
 
 class TestQuotes:
     @staticmethod
-    def _verifier(metadata: dict | None) -> tuple[str, QuoteVerifier]:
-        text, book = _book()
+    def _verifier(
+        metadata: dict | None, text: str | None = None
+    ) -> tuple[str, QuoteVerifier]:
+        own_text, book = _book()
+        text = text or own_text
 
         class Documents:
             async def get(self, document_id):
@@ -250,3 +253,48 @@ class TestRealign:
         stored = [{"char_start": 0, "page": 1}]
 
         assert realign(text, stored, ["something else entirely " * 20] * 4) == stored
+
+
+class TestPrintedNumbers:
+    """`page` counts the pages of the file; `page_label` is what the book prints."""
+
+    @staticmethod
+    def _labelled() -> tuple[str, dict]:
+        text, metadata = _book(first_page=92)
+        return text, {
+            **metadata,
+            "pages": with_labels(metadata["pages"], {n: str(n - 26) for n in range(92, 111)}),
+        }
+
+    async def test_passages_carry_both_numbers(self):
+        text, metadata = self._labelled()
+
+        drafts = await run_chunking(text, "structural", metadata)
+
+        for draft in drafts:
+            page = draft.locator["page"]
+            assert draft.locator.get("page_label") == (str(page - 26) if page < 111 else None)
+            if "page_label_end" in draft.locator:
+                assert int(draft.locator["page_label_end"]) == draft.locator["page_end"] - 26
+
+    async def test_a_quotation_is_given_the_number_in_the_book(self):
+        text, metadata = self._labelled()
+        quote = "This sentence is printed on page 101."
+        _, verifier = TestQuotes._verifier(metadata, text)
+
+        result = await verifier.verify(quote, DOC)
+
+        assert result.location.page == 101
+        assert result.location.page_label == "75"
+
+    def test_a_label_goes_when_the_page_it_was_for_does(self):
+        table = PageTable([(0, 1), (100, 2)], {1: "xii"})
+        before = {"page": 1, "page_label": "xii", "page_label_end": "xiii", "heading": "H"}
+
+        assert table.locate(before, 120, 130) == {"page": 2, "heading": "H"}
+
+    def test_numbers_survive_a_repair_of_the_page_breaks(self):
+        text = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu"
+        pages = [{"char_start": 0, "page": 1, "label": "ix"}]
+
+        assert realign(text, pages, [text])[0]["label"] == "ix"

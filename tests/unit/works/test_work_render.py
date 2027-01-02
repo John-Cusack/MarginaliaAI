@@ -98,6 +98,27 @@ class TestRender:
         assert "vol. II (1964), pp. 64–65. [normalized]" in result["footnotes"][0]["text"]
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("locator", "shown"),
+        [
+            ("page: 12, page_label: xii", "p. xii."),
+            ("page: 90, page_end: 91, page_label: 64, page_label_end: 65", "pp. 64–65."),
+        ],
+    )
+    async def test_the_printed_number_is_shown_where_it_is_known(
+        self, tmp_path, locator, shown
+    ):
+        entry = ENTRY.format(cid="c1", doc=DOC)
+        (tmp_path / "essay.md").write_text(
+            _file(entry.replace("page: 64", locator)), encoding="utf-8"
+        )
+        renderer = _renderer(tmp_path, {DOC: _doc({"author": "Kittel", "year": "1964"})})
+
+        result = await renderer.render("essay.md")
+
+        assert f"{shown} [normalized]" in result["footnotes"][0]["text"]
+
+    @pytest.mark.asyncio
     async def test_missing_author_is_provisional(self, tmp_path):
         (tmp_path / "essay.md").write_text(
             _file(ENTRY.format(cid="c1", doc=DOC)), encoding="utf-8"

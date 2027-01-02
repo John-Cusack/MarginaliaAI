@@ -127,14 +127,17 @@ async def test_the_health_check_finds_the_wrong_page_and_only_that(engine, corpu
     assert (await _flagged(engine))[0] == before
 
 
-async def _book_missing_page_two(engine, corpus, tmp_path):
+async def _book_missing_page_two(engine, corpus, tmp_path, numbers=("", "", "")):
     """A real three-page PDF whose stored table goes from page 1 to page 3."""
     pymupdf = pytest.importorskip("pymupdf")
     printed = [" ".join(f"p{n}w{i}" for i in range(40)) for n in (1, 2, 3)]
     path = tmp_path / "book.pdf"
     with pymupdf.open() as pdf:
-        for text in printed:
-            pdf.new_page().insert_textbox((50, 50, 500, 700), text)
+        for text, number in zip(printed, numbers, strict=True):
+            page = pdf.new_page()
+            page.insert_textbox((50, 50, 500, 700), text)
+            if number:
+                page.insert_text((280, 780), number)
         pdf.save(path)
     text = f"{printed[0]} {printed[1]}\n\n{printed[2]}"
     doc = await corpus.add_document(
@@ -195,3 +198,25 @@ async def test_a_pdf_changed_since_is_not_believed(engine, corpus, tmp_path):
 
     assert (report.sources_unusable, report.sources_read) == (1, 0)
     assert await _metadata(engine, doc) == before
+
+
+async def test_the_printed_numbers_are_added_to_a_stored_book(engine, corpus, tmp_path):
+    doc, pid, path, _ = await _book_missing_page_two(
+        engine, corpus, tmp_path, numbers=("64", "65", "66")
+    )
+    await _set_hash(engine, doc, hashlib.sha256(path.read_bytes()).digest())
+    service = PageLabelService(engine, PGPassageRepo(engine))
+
+    trial = await service.repair([doc], dry_run=True, from_source=True)
+    assert (trial.documents_printed, trial.printed_added) == (1, 1)
+    assert "label" not in (await _metadata(engine, doc))["pages"][0]
+
+    await service.repair([doc], from_source=True)
+
+    table = (await _metadata(engine, doc))["pages"]
+    assert [(b["page"], b["label"]) for b in table] == [(1, "64"), (2, "65"), (3, "66")]
+    locator = (await _locators(engine, [pid]))[0]
+    assert (locator["page"], locator["page_label"]) == (2, "65")
+
+    again = await service.repair([doc], from_source=True)
+    assert (again.documents_printed, again.documents_corrected) == (0, 0)

@@ -18,6 +18,8 @@ from research_engine.services.ingestion.identifiers import (
     first_page_text,
     with_first_page_identity,
 )
+from research_engine.services.ingestion.page_tables import with_labels
+from research_engine.services.ingestion.printed_pages import printed_pages_of
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -1112,6 +1114,9 @@ class DoclingModule:
             converter = _get_converter(ocr=needs_ocr, device=self._device)
             result = converter.convert(str(source_path))
             full_text, sections, pages = _text_and_structure(result.document)
+
+        if is_pdf and pages:
+            pages = with_labels(pages, printed_pages_of(source_path))
 
         title = _extract_title(full_text, source_path)
 

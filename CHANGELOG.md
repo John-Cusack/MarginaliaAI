@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### Citations name the page printed in the book
+
+A PDF with a cover and front matter was cited by its place in the file: printed
+p. 66 came out as p. 92. Marginalia now reads the numbers printed on the pages,
+roman ones too, and keeps them beside the place in the file.
+
+- `verify_quote` and `verify-quote` return `page_label` and `page_label_end`:
+  the number to cite. `page` still counts the pages of the file.
+- Footnotes and passage locators use the printed number.
+- Moving citations to a better copy compares printed numbers when both copies
+  have them, so two half-books can be replaced by one whole one.
+- A number is recorded only where most of the file keeps a steady count. Where
+  the pages do not settle it, `page_label` is empty and the answer says so.
+- `reindex pages --from-source` adds the numbers to documents already stored.
+  Try it with `--dry-run` first.
+
 ### `scan check` finds the pages to scan again
 
 `research-engine scan check [FOLDER]` reads a folder of page pictures and lists

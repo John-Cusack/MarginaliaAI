@@ -6,8 +6,9 @@ begin, and each passage its own offsets, so the label can be worked out again
 without the source file, a re-chunk or an embedding.
 
 The table itself can lack a page break that falls inside a paragraph (see
-`page_tables`). Finding those does need the source, so it is a separate step,
-taken only when the file is still the one the document was made from.
+`page_tables`), and the numbers printed on the pages (see `printed_pages`).
+Finding those does need the source, so it is a separate step, taken only when
+the file is still the one the document was made from.
 """
 
 from __future__ import annotations
@@ -27,7 +28,8 @@ from research_engine.adapters.storage.postgres.schema import (
     passages,
 )
 from research_engine.domain.errors import describe_exception
-from research_engine.services.ingestion.page_tables import realign
+from research_engine.services.ingestion.page_tables import realign, with_labels
+from research_engine.services.ingestion.printed_pages import printed_pages_of
 from research_engine.services.text.pages import PageTable
 
 if TYPE_CHECKING:
@@ -49,6 +51,10 @@ class PageLabelReport:
     pages_corrected: int = 0
     #: Passages whose first page was right and that now also say where they end.
     ends_added: int = 0
+    #: Passages that now carry the number printed on their page, and the
+    #: documents whose printed numbers were found.
+    printed_added: int = 0
+    documents_printed: int = 0
     #: The furthest any label was from its passage, in pages.
     furthest: int = 0
     #: Documents compared with their PDF, and those whose table it changed.
@@ -104,12 +110,13 @@ class PageLabelService:
 
     async def _missing_breaks(self, document: Any, report: PageLabelReport) -> list[dict] | None:
         """The document's page table with the breaks its PDF shows, if any are missing."""
-        page_texts = await asyncio.to_thread(
+        found = await asyncio.to_thread(
             _pages_of_same_file, document.source, document.content_hash
         )
-        if page_texts is None:
+        if found is None:
             report.sources_unusable += 1
             return None
+        page_texts, printed = found
         async with self._engine.connect() as conn:
             text = (
                 await conn.execute(
@@ -124,6 +131,9 @@ class PageLabelService:
         report.sources_read += 1
         before = document.metadata["pages"]
         after = await asyncio.to_thread(realign, text, before, page_texts)
+        if printed:
+            after = with_labels(after, printed)
+            report.documents_printed += after != before
         return after if after != before else None
 
     async def _repair_one(
@@ -172,21 +182,22 @@ class PageLabelService:
                         .where(documents.c.id == document_id)
                         .values(metadata=metadata)
                     )
-            report.tables_corrected += 1
+            report.tables_corrected += corrected_breaks > 0
             report.breaks_corrected += corrected_breaks
         table = PageTable.from_metadata(metadata)
         assert table is not None
 
         updates: list[tuple[UUID, dict]] = []
-        corrected = ends = furthest = 0
+        corrected = ends = printed = furthest = 0
         for row in rows:
             before = dict(row.locator or {})
             after = table.locate(before, row.char_start, row.char_end)
             if after == before:
                 continue
             updates.append((row.id, after))
+            printed += before.get("page_label") != after.get("page_label")
             if before.get("page") == after.get("page"):
-                ends += 1
+                ends += before.get("page_end") != after.get("page_end")
                 continue
             corrected += 1
             if isinstance(before.get("page"), int):
@@ -200,11 +211,14 @@ class PageLabelService:
         report.documents_corrected += 1
         report.pages_corrected += corrected
         report.ends_added += ends
+        report.printed_added += printed
         report.furthest = max(report.furthest, furthest)
 
 
-def _pages_of_same_file(source: str, content_hash: bytes) -> list[str] | None:
-    """Each page's text, if *source* is the very PDF the document was made from.
+def _pages_of_same_file(
+    source: str, content_hash: bytes
+) -> tuple[list[str], dict[int, str]] | None:
+    """Each page's text and the printed numbers, if *source* is the very PDF used.
 
     A file replaced since would give the pages of a different edition, with
     nothing in the result to show it.
@@ -220,4 +234,6 @@ def _pages_of_same_file(source: str, content_hash: bytes) -> list[str] | None:
         return None
     with pymupdf.open(str(path)) as pdf:
         texts = [page.get_text("text") for page in pdf]
-    return texts if any(text.strip() for text in texts) else None
+    if not any(text.strip() for text in texts):
+        return None
+    return texts, printed_pages_of(path)

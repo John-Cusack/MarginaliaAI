@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+from typing import TYPE_CHECKING
 from uuid import UUID
 
 import typer
 from rich.console import Console
+
+if TYPE_CHECKING:
+    from research_engine.services.verification import QuoteLocation
 
 console = Console()
 
@@ -39,6 +43,18 @@ def verify_quote_command(
     asyncio.run(_verify(text, document_id, json_output))
 
 
+def _pages(loc: QuoteLocation) -> str:
+    """The printed page, and where it is in the file when that differs."""
+
+    def span(first: object, last: object) -> str:
+        return f"pages {first}–{last}" if last else f"page {first}"
+
+    if loc.page_label is None:
+        return f"{span(loc.page, loc.page_end)} of the file (printed number not known)"
+    printed = span(loc.page_label, loc.page_label_end)
+    return printed if printed == span(loc.page, loc.page_end) else f"{printed} (page {loc.page} of the file)"
+
+
 async def _verify(text: str, document_id: str | None, json_output: bool) -> None:
     from research_engine.composition import build_container
     from research_engine.config import load_settings
@@ -59,8 +75,7 @@ async def _verify(text: str, document_id: str | None, json_output: bool) -> None
             loc = result.location
             console.print(f"\n  {loc.document_title or loc.document_id}")
             if loc.page is not None:
-                pages = f"pages {loc.page}–{loc.page_end}" if loc.page_end else f"page {loc.page}"
-                console.print(f"  {pages}")
+                console.print(f"  {_pages(loc)}")
             console.print(f"  characters {loc.char_start}–{loc.char_end}")
             if loc.node is not None:
                 # The citable answer, when the document has structure: one

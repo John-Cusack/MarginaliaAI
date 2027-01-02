@@ -228,9 +228,13 @@ a wrong one.
 | MCP tool descriptions | Say that `page_label` is the one to cite when present |
 | `reindex` page repair | New option to add labels to documents already stored, dry run first |
 
-The existing `PageLabelService` repairs PDF page positions on passages; despite
-its name it knows nothing about printed numbers. The new code is named
-`printed_pages` to keep the two apart.
+The existing `PageLabelService` repairs PDF page positions on passages. The code
+that reads printed numbers is named `printed_pages` to keep the two apart.
+
+**Built 2027-01-02.** Source 4 is in use. Sources 1 to 3 are not: in the library
+the labels inside PDF files added nothing that the pages themselves did not show.
+`reindex pages --from-source` adds the numbers to documents already stored; it
+has not been run on the library (phase C).
 
 **Existing citations.** Some saved works hold `{page: N}` with the PDF position.
 They are not rewritten. The dry run lists the ones a label would change, and the
@@ -362,7 +366,7 @@ numbers to believe.
 | Phase | Contents | Stop and reconsider if |
 |---|---|---|
 | A | Scan check; manifest | It misses a cut spread, or warns so often it gets ignored |
-| B | Printed page numbers, new documents | More than a handful of labels are wrong in the 30-PDF sample |
+| B | Printed page numbers, new documents **(built)** | More than a handful of labels are wrong in the 30-PDF sample |
 | C | Labels for documents already stored | The dry run would change citations in finished works |
 | D | Book builder | Results are worse than the hand-built PDFs |
 | E | Hand-checked pages; second reading and marks | The true error rate is already low enough that marks add noise |
