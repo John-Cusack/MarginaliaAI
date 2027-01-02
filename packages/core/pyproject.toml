@@ -60,6 +60,11 @@ documents = [
 document-ai = [
     "docling>=2.70,<3",
 ]
+scan = [
+    # Not opencv-python: the headless build needs no display libraries.
+    "opencv-python-headless>=4.8,<6",
+    "numpy>=1.26,<3",
+]
 embed-server = [
     "fastapi>=0.110",
     "uvicorn>=0.27",
@@ -73,6 +78,8 @@ full = [
     "beautifulsoup4>=4.12,<5",
     "lxml>=5.1,<7",
     "docling>=2.70,<3",
+    "opencv-python-headless>=4.8,<6",
+    "numpy>=1.26,<3",
     "fastapi>=0.110",
     "uvicorn>=0.27",
 ]

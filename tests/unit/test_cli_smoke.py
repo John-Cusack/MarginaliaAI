@@ -36,6 +36,7 @@ COMMAND_GROUPS = [
     "models",
     "plugin",
     "reindex",
+    "scan",
     "search",
     "status",
     "work",

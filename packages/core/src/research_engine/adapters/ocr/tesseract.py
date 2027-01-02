@@ -12,7 +12,9 @@ tessdata has only `eng`.
 from __future__ import annotations
 
 import asyncio
+import os
 import shutil
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -26,6 +28,34 @@ INSTALL_HINT = (
     "on macOS: `brew install tesseract`. For French, put fra.traineddata from "
     "https://github.com/tesseract-ocr/tessdata_best in a folder and pass --tessdata-dir."
 )
+
+
+@dataclass(frozen=True)
+class Word:
+    """One word with its place on the picture, in pixels."""
+
+    text: str
+    left: int
+    top: int
+    width: int
+    height: int
+    #: Tesseract's own, 0 to 100.
+    confidence: float
+    #: Block, paragraph and line: the same for words on one line.
+    line: tuple[int, int, int]
+
+
+def parse_words(tsv: str) -> list[Word]:
+    """Every word in Tesseract's TSV output, in reading order."""
+    words = []
+    for row in tsv.splitlines()[1:]:
+        cols = row.split("\t")
+        if len(cols) < 12 or cols[0] != "5" or not cols[11].strip():
+            continue
+        left, top, width, height = (int(c) for c in cols[6:10])
+        line = (int(cols[2]), int(cols[3]), int(cols[4]))
+        words.append(Word(cols[11].strip(), left, top, width, height, float(cols[10]), line))
+    return words
 
 
 def parse_tsv(tsv: str) -> PageText:
@@ -154,3 +184,25 @@ class TesseractReader:
             raise ReaderFailed("tesseract read no text")
         text.notes = {"lang": self.lang, "psm": str(self.psm)}
         return text
+
+    async def words(self, png: bytes) -> list[Word]:
+        """The words on a picture held in memory; none is an answer, not a failure.
+
+        One thread per program: whoever reads a book runs several at once, and
+        Tesseract's own threads only get in each other's way.
+        """
+        proc = await asyncio.create_subprocess_exec(
+            *self.command(Path("stdin")),
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            env={**os.environ, "OMP_THREAD_LIMIT": "1"},
+        )
+        try:
+            out, err = await asyncio.wait_for(proc.communicate(png), self.timeout)
+        except TimeoutError as exc:
+            proc.kill()
+            raise ReaderFailed(f"tesseract took longer than {self.timeout:.0f} s") from exc
+        if proc.returncode != 0:
+            raise ReaderFailed(err.decode(errors="replace").strip()[:300] or "tesseract failed")
+        return parse_words(out.decode("utf-8", errors="replace"))

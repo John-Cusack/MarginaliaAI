@@ -1485,7 +1485,9 @@ full = [
     { name = "ebooklib" },
     { name = "fastapi" },
     { name = "lxml" },
+    { name = "numpy" },
     { name = "openai" },
+    { name = "opencv-python-headless" },
     { name = "pymupdf" },
     { name = "sentence-transformers", marker = "platform_machine != 'x86_64' or sys_platform != 'darwin'" },
     { name = "uvicorn" },
@@ -1495,6 +1497,10 @@ local-inference = [
 ]
 openai = [
     { name = "openai" },
+]
+scan = [
+    { name = "numpy" },
+    { name = "opencv-python-headless" },
 ]
 
 [package.metadata]
@@ -1518,8 +1524,12 @@ requires-dist = [
     { name = "lxml", marker = "extra == 'full'", specifier = ">=5.1,<7" },
     { name = "marginalia-ai-sdk", editable = "packages/sdk" },
     { name = "mcp", specifier = ">=1.0,<2" },
+    { name = "numpy", marker = "extra == 'full'", specifier = ">=1.26,<3" },
+    { name = "numpy", marker = "extra == 'scan'", specifier = ">=1.26,<3" },
     { name = "openai", marker = "extra == 'full'", specifier = ">=1.10,<2" },
     { name = "openai", marker = "extra == 'openai'", specifier = ">=1.10,<2" },
+    { name = "opencv-python-headless", marker = "extra == 'full'", specifier = ">=4.8,<6" },
+    { name = "opencv-python-headless", marker = "extra == 'scan'", specifier = ">=4.8,<6" },
     { name = "packaging", specifier = ">=23" },
     { name = "pgvector", specifier = ">=0.3,<1" },
     { name = "psutil", specifier = ">=5.9" },
@@ -1544,7 +1554,7 @@ requires-dist = [
     { name = "uvicorn", marker = "extra == 'embed-server'", specifier = ">=0.27" },
     { name = "uvicorn", marker = "extra == 'full'", specifier = ">=0.27" },
 ]
-provides-extras = ["dev", "document-ai", "documents", "embed-server", "full", "local-inference", "openai"]
+provides-extras = ["dev", "document-ai", "documents", "embed-server", "full", "local-inference", "openai", "scan"]
 
 [[package]]
 name = "marginalia-ai-plugin-academic-journal"
